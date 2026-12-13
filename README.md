@@ -1,32 +1,69 @@
-# React + TypeScript + Vite
+# ROGUEON POS
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+In-store point of sale for the ROGUEON store. `cashier` and `admin` accounts
+can sign in.
 
-Currently, two official plugins are available:
+Part of the ROGUEON system. The API, database and full documentation live in
+the backend repository (`rougeon-backend-`, see its `README.md`, `docs/pos.md`
+and `docs/`). The other apps are the Admin panel (`rogueon-admin`) and the
+storefront (`rougeon-website-`).
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Stack
 
-## React Compiler
+React 19, TypeScript, Vite, React Router, TanStack Query, Better Auth client,
+Sonner toasts, lucide-react icons, Oxlint. Package manager: pnpm.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Setup
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `oxlint-tsgolint` and editing `.oxlintrc.json`:
-
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
+```bash
+cp .env.example .env      # VITE_API_URL=http://localhost:3000
+pnpm install
+pnpm dev
 ```
 
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+The backend must be running, and this app's origin must be listed in the
+backend's `CORS_ORIGINS` (requests send cookies).
+
+## Commands
+
+```bash
+pnpm dev        # dev server
+pnpm build      # type-check and build to dist/
+pnpm lint       # oxlint
+pnpm preview    # serve the build
+```
+
+Deployed on Vercel; `vercel.json` rewrites every path to `index.html`.
+
+## Pages
+
+| Path | Page |
+|---|---|
+| `/login` | staff sign in |
+| `/sale` | new sale: search by name or SKU, pick the member, membership discount (can be withheld with a reason), pay by cash, QR or split |
+| `/success` | sale completed |
+| `/receipt/:saleId` | 80 mm or 58 mm thermal receipt, opens the print dialog |
+| `/history`, `/history/:saleId` | this cashier's sales |
+| `/dashboard` | store sales totals and low stock |
+| `/customers` | find and register members |
+| `/birthdays` | today's and upcoming member birthdays |
+| `/sync` | sends sales still waiting in the offline queue |
+
+## Online and offline
+
+The product catalogue is cached in the browser so the sale screen can still
+load without a connection. Completing a sale currently needs a connection and
+a selected member. Sales queued offline (IndexedDB database `rogueon-pos`,
+store `queued-sales`, keyed by `clientSaleId`) are sent from `/sync` through
+`POST /api/v1/pos/sync`, which is retry-safe.
+
+## Layout
+
+```text
+src/
+├── App.tsx            routes
+├── components/        PosLayout (shell)
+├── pages/             one file per page
+├── lib/               api.ts (fetch wrapper), auth-client.ts, offline-db.ts (IndexedDB queue + catalogue cache)
+└── types/pos.ts       API response types
+```
