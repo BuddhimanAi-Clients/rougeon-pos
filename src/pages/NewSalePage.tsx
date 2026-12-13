@@ -1,5 +1,5 @@
-import { useMemo, useState } from 'react'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
 import { Banknote, Check, ImageOff, Split, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
@@ -21,6 +21,13 @@ type Customer = {
 }
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
+const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL']
+function sizeRank(size: string) {
+  const index = SIZE_ORDER.indexOf(size.trim().toUpperCase())
+  if (index >= 0) return index
+  const numeric = Number.parseFloat(size)
+  return Number.isFinite(numeric) ? 100 + numeric : 1000
+}
 
 export function NewSalePage() {
   const navigate = useNavigate()
@@ -37,6 +44,16 @@ export function NewSalePage() {
   // records who did it and why. It can never be used to add a discount.
   const [applyDiscount, setApplyDiscount] = useState(true)
   const [waiverReason, setWaiverReason] = useState('')
+  const [dobCalendar, setDobCalendar] = useState<'AD' | 'BS'>('AD')
+  const searchInput = useRef<HTMLInputElement>(null)
+  const tillPane = useRef<HTMLElement>(null)
+
+  // F2 jumps to the search box from anywhere on the screen, as the hint says.
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => { if (event.key === 'F2') { event.preventDefault(); searchInput.current?.focus(); searchInput.current?.select() } }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [])
 
   function selectCustomer(next: Customer | null) {
     setCustomer(next)
@@ -51,6 +68,8 @@ export function NewSalePage() {
   })
   const products = useQuery({
     queryKey: ['pos-products', search],
+    // Keep showing the last results while the next search loads, so the grid does not flash empty.
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       try {
         const response = await apiRequest<ProductResponse>(`/api/v1/products?limit=50${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`)
@@ -64,6 +83,23 @@ export function NewSalePage() {
     },
   })
   const variants = useMemo(() => products.data?.flatMap(product => product.variants.map(variant => ({ product, variant }))) ?? [], [products.data])
+  const itemCount = lines.reduce((count, line) => count + line.qty, 0)
+  const inTicket = (variantId: string) => lines.find(line => line.variant.id === variantId)?.qty ?? 0
+
+  // A barcode scanner types the SKU and presses Enter: an exact SKU adds the item at once.
+  async function addBySku() {
+    const term = search.trim().toLowerCase()
+    if (!term) return
+    const findIn = (list: CatalogProduct[]) => list.flatMap(product => product.variants.map(variant => ({ product, variant }))).find(({ variant }) => variant.sku.toLowerCase() === term)
+    // The grid may still be loading the results for what was just typed, so look the SKU up directly.
+    let match = findIn(products.data ?? [])
+    if (!match) {
+      try { match = findIn((await apiRequest<ProductResponse>(`/api/v1/products?limit=10&search=${encodeURIComponent(search.trim())}`)).data) }
+      catch { match = findIn(readCatalog<CatalogProduct[]>() ?? []) }
+    }
+    if (match) { add(match.product, match.variant); setSearch('') }
+    else toast.error(`No product with SKU ${search.trim()}`)
+  }
   const subtotal = lines.reduce((sum, line) => sum + Number(line.variant.price) * line.qty, 0)
   // Products an administrator excluded from membership discounts stay at full price.
   const eligibleSubtotal = lines.reduce((sum, line) => line.product.membershipDiscountEligible === false ? sum : sum + Number(line.variant.price) * line.qty, 0)
@@ -138,26 +174,46 @@ export function NewSalePage() {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
         const date = String(form.get('dob')).split('-').map(Number)
-        create.mutate({ fullName: form.get('fullName'), phone: form.get('phone'), email: form.get('email'), dobCalendar: form.get('calendar'), dob: { year: date[0], month: date[1], day: date[2] } })
+        create.mutate({ fullName: form.get('fullName'), phone: form.get('phone'), email: form.get('email'), dobCalendar, dob: { year: date[0], month: date[1], day: date[2] } })
       }}>
         <label>Full name<input name="fullName" required /></label>
-        <label>Phone<input name="phone" required /></label>
-        <label>Email<input name="email" type="email" required /></label>
-        <label>Calendar<select name="calendar"><option>AD</option><option>BS</option></select></label>
-        <label>Date of birth (YYYY-MM-DD)<input name="dob" placeholder="2000-01-31" required /></label>
+        <label>Phone<input name="phone" type="tel" inputMode="tel" autoComplete="off" placeholder="98XXXXXXXX" required /></label>
+        <label>Email<input name="email" type="email" inputMode="email" autoComplete="off" required /></label>
+        <label>Birthday calendar<select value={dobCalendar} onChange={event => setDobCalendar(event.target.value as 'AD' | 'BS')}><option value="AD">AD (English)</option><option value="BS">BS (Nepali)</option></select></label>
+        {dobCalendar === 'AD'
+          ? <label>Date of birth<input key="ad" name="dob" type="date" max={new Date().toISOString().slice(0, 10)} required /></label>
+          : <label>Date of birth (BS, YYYY-MM-DD)<input key="bs" name="dob" pattern="\d{4}-\d{1,2}-\d{1,2}" placeholder="2057-05-15" required /></label>}
         <button className="pos-primary-button" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Create & select'}</button>
       </form>
     </section></div>}
     <main className="sale-page"><section className="catalog-pane">
-      <header className="sale-page-head"><div><p>SHIFT / NEW TRANSACTION</p><h1>NEW SALE</h1></div><div className="catalog-count">{variants.length}<span>variants loaded</span></div></header>
-      <div className="pos-search"><Search /><input autoFocus value={search} onChange={event => setSearch(event.target.value)} placeholder="Search product name or scan SKU" /><kbd>F2</kbd></div>
-      {products.isError ? <div className="pos-empty"><PackageSearch /><h2>CATALOGUE UNAVAILABLE</h2><p>Connect before completing a customer sale.</p></div> : <div className="variant-grid">{variants.map(({ product, variant }) =>
-        <button className="variant-tile" type="button" key={variant.id} disabled={(variant.stockQty ?? 0) <= 0} onClick={() => add(product, variant)}>
-          <div className="variant-thumb">{product.images[0] ? <img src={product.images[0]} alt="" /> : <span>{product.name.slice(0, 1)}</span>}<em className={(variant.stockQty ?? 0) <= 0 ? 'out' : ''}>{variant.stockQty ?? 0}</em></div>
-          <div><p>{variant.sku}</p><h3>{product.name}</h3><span>{variant.size} / {variant.color}</span><strong>{money.format(Number(variant.price))}</strong></div>
-        </button>)}</div>}
-    </section><aside className="till-pane">
-      <header><div><ShoppingCart /><span>CURRENT TICKET</span></div><strong>{String(lines.reduce((count, line) => count + line.qty, 0)).padStart(2, '0')}</strong></header>
+      <header className="sale-page-head"><div><p>SHIFT / NEW TRANSACTION</p><h1>NEW SALE</h1></div><div className="catalog-count">{products.data?.length ?? 0}<span>products · {variants.length} sizes</span></div></header>
+      <form className="pos-search" onSubmit={event => { event.preventDefault(); void addBySku() }}><Search /><input ref={searchInput} autoFocus value={search} onChange={event => setSearch(event.target.value)} placeholder="Search product name or scan SKU" aria-label="Search product name or scan SKU" /><kbd>F2</kbd></form>
+      {products.isError ? <div className="pos-empty"><PackageSearch /><h2>CATALOGUE UNAVAILABLE</h2><p>Connect before completing a customer sale.</p></div>
+        : products.data?.length === 0 ? <div className="pos-empty"><PackageSearch /><h2>NO MATCHES</h2><p>Try another name or SKU.</p></div>
+        : <div className="product-pick-grid">{products.data?.map(product => {
+          const colours = [...new Set(product.variants.map(variant => variant.color))]
+          const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
+          const prices = product.variants.map(variant => Number(variant.price))
+          return <article className={`product-pick ${stock <= 0 ? 'is-out' : ''}`} key={product.id}>
+            <div className="product-pick__thumb">{product.images[0] ? <img src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock} in stock</em></div>
+            <div className="product-pick__body">
+              <h3>{product.name}</h3>
+              <strong>{prices.length && Math.min(...prices) !== Math.max(...prices) ? `${money.format(Math.min(...prices))}–${money.format(Math.max(...prices))}` : money.format(prices[0] ?? 0)}</strong>
+              {colours.map(colour => <div className="product-pick__row" key={colour}>
+                {colours.length > 1 && <span>{colour}</span>}
+                <div>{product.variants.filter(variant => variant.color === colour).sort((a, b) => sizeRank(a.size) - sizeRank(b.size)).map(variant => {
+                  const left = (variant.stockQty ?? 0) - inTicket(variant.id)
+                  return <button type="button" key={variant.id} disabled={left <= 0} title={`${variant.sku} · ${variant.stockQty ?? 0} in stock`} aria-label={`Add ${product.name} ${variant.color} ${variant.size}, ${left} left`} onClick={() => add(product, variant)} className={inTicket(variant.id) ? 'in-ticket' : ''}>
+                    <b>{variant.size}</b><small>{left <= 0 ? 'out' : left}</small>
+                  </button>
+                })}</div>
+              </div>)}
+            </div>
+          </article>
+        })}</div>}
+    </section><aside className="till-pane" ref={tillPane}>
+      <header><div><ShoppingCart /><span>CURRENT TICKET</span></div><strong>{String(itemCount).padStart(2, '0')}</strong></header>
       <div className="payment-methods customer-picker">
         <p>CUSTOMER / MEMBERSHIP <button type="button" onClick={() => setNewCustomer(true)}><Plus /> New</button></p>
         {customer ? <><p><strong>{customer.fullName}</strong> · {customer.normalizedPhone}<button onClick={() => selectCustomer(null)}>Change</button></p>
@@ -186,6 +242,10 @@ export function NewSalePage() {
         <small>Membership totals are estimated here and rechecked by the server at payment.</small>
       </div>
     </aside></main>
+    {/* On phones and small tablets the ticket sits below the catalogue; this bar jumps to it. */}
+    <button type="button" className={`ticket-jump ${itemCount ? 'has-items' : ''}`} onClick={() => tillPane.current?.scrollIntoView({ behavior: 'smooth' })}>
+      <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{customer ? ` · ${customer.fullName}` : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
+    </button>
     {confirming && <div className="sale-confirm-backdrop" role="dialog" aria-modal="true">
       <section className={`sale-confirm ${usesQr ? 'with-qr' : ''}`}>
         <button className="sale-confirm-close" onClick={() => setConfirming(false)}><X /></button>

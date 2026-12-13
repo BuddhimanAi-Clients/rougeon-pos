@@ -87,3 +87,41 @@
 .sale-confirm>.sale-split{margin:14px 0 0;display:grid;grid-template-columns:1fr auto;gap:6px 14px;font-size:12px}
 .sale-confirm>.sale-split dt{font-weight:900;text-transform:uppercase;font-size:10px;align-self:center}
 .sale-confirm>.sale-split dd{margin:0;font:22px Impact,sans-serif;text-align:right}
+
+/* New sale: one card per product with its sizes as one-tap buttons. */
+.product-pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px;padding-bottom:24px}
+.product-pick{min-width:0;display:grid;grid-template-columns:96px minmax(0,1fr);border:1px solid var(--line);background:#fff;transition:border-color .15s}
+.product-pick:hover{border-color:var(--ink)}
+.product-pick.is-out{opacity:.55}
+.product-pick__thumb{position:relative;background:#e5e6e2;display:grid;place-items:center;overflow:hidden;min-height:128px}
+.product-pick__thumb img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.product-pick__thumb>span{font:48px Impact,sans-serif;color:rgba(0,0,0,.1)}
+.product-pick__thumb em{position:absolute;left:6px;bottom:6px;padding:3px 6px;background:var(--lime);font-size:9px;font-style:normal;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+.product-pick__thumb em.low{background:#ffd166}
+.product-pick__thumb em.out{background:#ff8f82}
+.product-pick__body{min-width:0;padding:10px 10px 12px;display:grid;align-content:start;gap:6px}
+.product-pick__body h3{margin:0;font-size:12.5px;line-height:1.25;text-transform:uppercase;letter-spacing:.02em}
+.product-pick__body>strong{font-size:12px}
+.product-pick__row{display:grid;gap:4px}
+.product-pick__row>span{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+.product-pick__row>div{display:flex;flex-wrap:wrap;gap:5px}
+.product-pick__row button{min-width:44px;min-height:44px;padding:4px 6px;display:grid;place-items:center;gap:0;border:1px solid var(--line);background:#fff;cursor:pointer;line-height:1.05;transition:background .12s,border-color .12s}
+.product-pick__row button b{font-size:13px}
+.product-pick__row button small{font-size:9px;color:var(--muted)}
+.product-pick__row button:hover:not(:disabled){border-color:var(--ink);background:var(--lime)}
+.product-pick__row button:active:not(:disabled){transform:scale(.96)}
+.product-pick__row button.in-ticket{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}
+.product-pick__row button:disabled{color:#aaa;background:repeating-linear-gradient(135deg,#fff 0 6px,#f2f2f0 6px 12px);cursor:not-allowed}
+.product-pick__row button:disabled small{color:#bbb}
+.pos-search{margin:0}
+/* Jump-to-ticket bar, only where the ticket is below the catalogue. */
+.ticket-jump{display:none}
+@media(max-width:780px){
+  .product-pick-grid{grid-template-columns:1fr}
+  .ticket-jump{position:fixed;left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom));z-index:30;min-height:56px;padding:0 16px;display:flex;align-items:center;gap:10px;border:0;background:var(--ink);color:#fff;font-size:13px;box-shadow:0 10px 30px rgba(0,0,0,.25);cursor:pointer}
+  .ticket-jump svg{width:18px;flex:none}
+  .ticket-jump span{flex:1;min-width:0;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .ticket-jump strong{font-size:15px}
+  .ticket-jump.has-items{background:var(--ink);box-shadow:0 10px 30px rgba(0,0,0,.25),inset 0 -4px 0 var(--lime)}
+  .sale-page{padding-bottom:84px}
+}
