@@ -51,6 +51,8 @@
 .thermal-items td strong,.thermal-items td span{display:block}
 .thermal-items td strong{font-weight:700}
 .thermal-totals{padding-top:6px;border-top:1px dashed #000}
+.thermal-totals dt{flex:0 1 auto;min-width:0;white-space:normal}
+.thermal-totals dd{flex:none;white-space:nowrap}
 .thermal-totals .thermal-grand{margin:5px 0;padding:5px 0;border-top:1px solid #000;border-bottom:1px solid #000;font:900 16px/1.2 Arial,Helvetica,sans-serif}
 .thermal-receipt.paper-58 .thermal-grand{font-size:14px}
 .thermal-receipt footer{margin-top:8px;padding-top:8px;border-top:1px dashed #000;text-align:center}
@@ -125,3 +127,10 @@
   .ticket-jump.has-items{background:var(--ink);box-shadow:0 10px 30px rgba(0,0,0,.25),inset 0 -4px 0 var(--lime)}
   .sale-page{padding-bottom:84px}
 }
+
+/* Items on sale */
+.product-pick__thumb .pos-sale-tag{position:absolute;top:8px;left:8px;padding:3px 7px;background:#c4161f;color:#fff;font-size:12px;font-weight:800;line-height:1.2}
+.product-pick__body strong.on-sale{color:#c4161f}
+.product-pick__body strong s,.ticket-lines article>strong s{margin-left:6px;color:#6b6b6b;font-size:.8em;font-weight:500}
+.ticket-lines article>strong s{display:block;margin:2px 0 0;text-align:right}
+.ticket-lines .sale-line-tag{display:block;margin-top:4px;color:#c4161f;font-size:11.5px;font-style:normal;font-weight:700}

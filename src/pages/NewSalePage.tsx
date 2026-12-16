@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Banknote, Check, ImageOff, Split, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
-import { apiRequest } from '../lib/api'
+import { ApiError, apiRequest } from '../lib/api'
 import { readCatalog, saveCatalog } from '../lib/offline-db'
 import type { CatalogProduct, CatalogVariant, PaymentMethod, PaymentQr, Sale } from '../types/pos'
 
@@ -21,6 +21,24 @@ type Customer = {
 }
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
+const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
+
+/** The same rule the server uses: on a sale that does not combine with membership, the member pays the lower of the two prices. */
+function memberDiscount(lines: Line[], percent: number) {
+  if (!(percent > 0)) return 0
+  let base = 0
+  let beyondSale = 0
+  for (const { product, variant, qty } of lines) {
+    // Products an administrator excluded from membership discounts stay at full price.
+    if (product.membershipDiscountEligible === false) continue
+    const lineTotal = Number(variant.price) * qty
+    if (!variant.originalPrice || product.sale?.stackWithMembership) { base += lineTotal; continue }
+    const original = Number(variant.originalPrice) * qty
+    beyondSale += Math.max(0, round(original * percent / 100) - (original - lineTotal))
+  }
+  return round(round(base * percent / 100) + beyondSale)
+}
+
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL']
 function sizeRank(size: string) {
   const index = SIZE_ORDER.indexOf(size.trim().toUpperCase())
@@ -31,6 +49,7 @@ function sizeRank(size: string) {
 
 export function NewSalePage() {
   const navigate = useNavigate()
+  const client = useQueryClient()
   const [search, setSearch] = useState('')
   const [lines, setLines] = useState<Line[]>([])
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
@@ -72,7 +91,7 @@ export function NewSalePage() {
     placeholderData: keepPreviousData,
     queryFn: async () => {
       try {
-        const response = await apiRequest<ProductResponse>(`/api/v1/products?limit=50${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`)
+        const response = await apiRequest<ProductResponse>(`/api/v1/products?limit=50&channel=pos${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`)
         saveCatalog(response.data)
         return response.data
       } catch {
@@ -94,17 +113,16 @@ export function NewSalePage() {
     // The grid may still be loading the results for what was just typed, so look the SKU up directly.
     let match = findIn(products.data ?? [])
     if (!match) {
-      try { match = findIn((await apiRequest<ProductResponse>(`/api/v1/products?limit=10&search=${encodeURIComponent(search.trim())}`)).data) }
+      try { match = findIn((await apiRequest<ProductResponse>(`/api/v1/products?limit=10&channel=pos&search=${encodeURIComponent(search.trim())}`)).data) }
       catch { match = findIn(readCatalog<CatalogProduct[]>() ?? []) }
     }
     if (match) { add(match.product, match.variant); setSearch('') }
     else toast.error(`No product with SKU ${search.trim()}`)
   }
   const subtotal = lines.reduce((sum, line) => sum + Number(line.variant.price) * line.qty, 0)
-  // Products an administrator excluded from membership discounts stay at full price.
-  const eligibleSubtotal = lines.reduce((sum, line) => line.product.membershipDiscountEligible === false ? sum : sum + Number(line.variant.price) * line.qty, 0)
+  const saleSavings = lines.reduce((sum, line) => line.variant.originalPrice ? sum + (Number(line.variant.originalPrice) - Number(line.variant.price)) * line.qty : sum, 0)
   const memberPercent = customer ? Number(customer.discountPercent ?? 0) : 0
-  const entitledDiscount = Math.round(eligibleSubtotal * memberPercent) / 100
+  const entitledDiscount = memberDiscount(lines, memberPercent)
   const discountWithheld = entitledDiscount > 0 && !applyDiscount
   const discountPercent = discountWithheld ? 0 : memberPercent
   const discountAmount = discountWithheld ? 0 : entitledDiscount
@@ -142,6 +160,16 @@ export function NewSalePage() {
       ? current.filter(line => line.variant.id !== id)
       : current.map(line => line.variant.id === id ? { ...line, qty: Math.min(qty, line.variant.stockQty ?? qty) } : line))
   }
+  /** A sale started or ended while the ticket was open: show today's prices before anyone pays. */
+  async function refreshTicketPrices() {
+    const fresh = await Promise.all(lines.map(async line => {
+      const found = await apiRequest<ProductResponse>(`/api/v1/products?limit=10&channel=pos&search=${encodeURIComponent(line.variant.sku)}`)
+      return found.data.flatMap(product => product.variants.map(variant => ({ product, variant }))).find(({ variant }) => variant.id === line.variant.id)
+    }))
+    setLines(current => current.map(line => ({ ...line, ...fresh.find(item => item?.variant.id === line.variant.id) })))
+    setSplitQrInput('')
+    void client.invalidateQueries({ queryKey: ['pos-products'] })
+  }
   const complete = useMutation({
     mutationFn: async () => {
       if (!navigator.onLine) throw new Error('Reconnect before completing this sale.')
@@ -153,12 +181,17 @@ export function NewSalePage() {
           paymentMethod,
           ...(isSplit ? { split: { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } } : {}),
           items: lines.map(line => ({ variantId: line.variant.id, qty: line.qty })),
+          // Only an API that knows about sales accepts this check.
+          ...(lines.every(line => line.product.sale !== undefined) ? { expectedSubtotal: subtotal.toFixed(2) } : {}),
           ...(discountWithheld ? { applyMembershipDiscount: false, discountWaiverReason: waiverReason.trim() } : {}),
         }),
       })).data
     },
     onSuccess: sale => { setLines([]); setSplitQrInput(''); setPaymentMethod('cash'); selectCustomer(null); navigate('/success', { state: { kind: 'synced', sale } }) },
-    onError: (error: Error) => toast.error(error.message),
+    onError: (error: Error) => {
+      toast.error(error.message)
+      if (error instanceof ApiError && error.code === 'PRICES_CHANGED') refreshTicketPrices().catch(() => toast.error('The new prices did not load. Remove the items and add them again.'))
+    },
   })
   const create = useMutation({
     mutationFn: (body: unknown) => apiRequest<{ data: Customer }>('/api/v1/pos/customers', { method: 'POST', body: JSON.stringify(body) }),
@@ -196,10 +229,10 @@ export function NewSalePage() {
           const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
           const prices = product.variants.map(variant => Number(variant.price))
           return <article className={`product-pick ${stock <= 0 ? 'is-out' : ''}`} key={product.id}>
-            <div className="product-pick__thumb">{product.images[0] ? <img src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock} in stock</em></div>
+            <div className="product-pick__thumb">{product.images[0] ? <img src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock} in stock</em>{product.sale && <b className="pos-sale-tag">−{product.sale.percent}%</b>}</div>
             <div className="product-pick__body">
               <h3>{product.name}</h3>
-              <strong>{prices.length && Math.min(...prices) !== Math.max(...prices) ? `${money.format(Math.min(...prices))}–${money.format(Math.max(...prices))}` : money.format(prices[0] ?? 0)}</strong>
+              <strong className={product.sale ? 'on-sale' : ''}>{prices.length && Math.min(...prices) !== Math.max(...prices) ? `${money.format(Math.min(...prices))}–${money.format(Math.max(...prices))}` : money.format(prices[0] ?? 0)}{product.variants[0]?.originalPrice && Math.min(...prices) === Math.max(...prices) && <s>{money.format(Number(product.variants[0].originalPrice))}</s>}</strong>
               {colours.map(colour => <div className="product-pick__row" key={colour}>
                 {colours.length > 1 && <span>{colour}</span>}
                 <div>{product.variants.filter(variant => variant.color === colour).sort((a, b) => sizeRank(a.size) - sizeRank(b.size)).map(variant => {
@@ -228,15 +261,15 @@ export function NewSalePage() {
         </> : <><input value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" />{customers.data?.map(result => <button key={result.id} onClick={() => { selectCustomer(result); setCustomerSearch('') }}>{result.fullName} · {result.normalizedPhone}</button>)}</>}
       </div>
       <div className="ticket-lines">{lines.length ? lines.map(line => <article key={line.variant.id}>
-        <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}</div>
-        <strong>{money.format(Number(line.variant.price) * line.qty)}</strong>
+        <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}{line.product.sale && line.variant.originalPrice && <em className="sale-line-tag">{line.product.sale.name} −{line.product.sale.percent}%</em>}</div>
+        <strong>{money.format(Number(line.variant.price) * line.qty)}{line.variant.originalPrice && <s>{money.format(Number(line.variant.originalPrice) * line.qty)}</s>}</strong>
         <div className="ticket-quantity"><button onClick={() => quantity(line.variant.id, line.qty - 1)}><Minus /></button><span>{line.qty}</span><button onClick={() => quantity(line.variant.id, line.qty + 1)}><Plus /></button></div>
         <button className="ticket-remove" onClick={() => quantity(line.variant.id, 0)}><Trash2 /></button>
       </article>) : <div className="empty-ticket"><ShoppingCart /><p>Add a variant to begin.</p></div>}</div>
       <div className="till-bottom">
         <div className="payment-methods"><p>PAYMENT METHOD</p><button className={paymentMethod === 'cash' ? 'selected' : ''} onClick={() => setPaymentMethod('cash')}><Banknote />Cash</button><button className={paymentMethod === 'qr' ? 'selected' : ''} onClick={() => setPaymentMethod('qr')}><QrCode />QR</button><button className={isSplit ? 'selected' : ''} onClick={() => setPaymentMethod('split')}><Split />Split</button></div>
         {isSplit && <div className="split-amounts"><label><span>QR amount</span><input inputMode="decimal" placeholder="0" value={splitQrInput} onChange={event => setSplitQrInput(event.target.value.replace(/[^0-9.]/g, ''))} /></label><label><span>Cash amount</span><input inputMode="decimal" placeholder="0" value={splitQr > 0 && splitCash >= 0 ? String(splitCash) : ''} onChange={event => { const cash = Number(event.target.value.replace(/[^0-9.]/g, '')) || 0; setSplitQrInput(cash > 0 && cash < estimatedTotal ? String(Math.round((estimatedTotal - cash) * 100) / 100) : '') }} /></label><small className={splitQrInput && !splitValid ? 'invalid' : ''}>{!lines.length ? 'Add items first, then enter one amount; the other fills in.' : splitValid ? `QR ${money.format(splitQr)} + cash ${money.format(splitCash)} = ${money.format(estimatedTotal)}` : splitQrInput ? `Each part must be more than zero and together equal ${money.format(estimatedTotal)}.` : 'Enter one amount; the other fills in.'}</small></div>}
-        <div className="till-total"><span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}<span>Estimated total</span><strong>{money.format(estimatedTotal)}</strong></div>
+        <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}<span>Estimated total</span><strong>{money.format(estimatedTotal)}</strong></div>
         {!navigator.onLine && <div className="offline-notice"><WifiOff /> Reconnect to complete this membership sale.</div>}
         <button className="complete-sale-button" disabled={!lines.length || !customer || complete.isPending || !navigator.onLine} onClick={() => { if (!customer) toast.error('Select a customer first'); else if (reasonMissing) toast.error('Enter a reason for removing the member discount'); else if (isSplit && !splitValid) toast.error('Enter how much is paid by QR and how much in cash'); else setConfirming(true) }}>{complete.isPending ? 'Processing…' : 'Complete sale'}<span>→</span></button>
         <small>Membership totals are estimated here and rechecked by the server at payment.</small>
