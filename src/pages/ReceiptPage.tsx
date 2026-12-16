@@ -59,6 +59,7 @@ export function ReceiptPage() {
 
   const data = receipt.data
   const discount = Number(data.discount?.amount ?? 0)
+  const saved = data.items.reduce((sum, item) => item.originalPrice ? sum + (Number(item.originalPrice) - Number(item.price)) * item.qty : sum, 0) + discount
   const itemCount = data.itemCount ?? data.items.reduce((count, item) => count + item.qty, 0)
   const date = new Date(data.createdAt)
 
@@ -100,6 +101,7 @@ export function ReceiptPage() {
                 <td>
                   <strong>{item.productName ?? item.name}</strong>
                   <span>{item.size && item.color ? `${item.size} / ${item.color}` : item.sku} @ {amount(item.price)}</span>
+                  {item.originalPrice && <span>{item.saleName ?? 'Sale'}: was {amount(item.originalPrice)}</span>}
                   {item.membershipDiscountEligible === false && discount > 0 && <span>* no member discount</span>}
                 </td>
                 <td>{item.qty}</td>
@@ -120,6 +122,7 @@ export function ReceiptPage() {
         </dl>
 
         <footer>
+          {saved > discount && <p>YOU SAVED NPR {amount(saved)}</p>}
           <p>THANK YOU FOR SHOPPING AT ROGUEON</p>
           {data.footerNote && <p>{data.footerNote}</p>}
           <span>{data.saleNumber}</span>

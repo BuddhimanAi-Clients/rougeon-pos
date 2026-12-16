@@ -6,6 +6,8 @@ export type CatalogVariant = {
   size: string
   color: string
   price: string
+  /** The normal price while the item is on sale. */
+  originalPrice?: string | null
   available: boolean
   stockQty?: number
 }
@@ -21,6 +23,8 @@ export type CatalogProduct = {
   category: { id: string; name: string; slug: string }
   variants: CatalogVariant[]
   minPrice: string | null
+  /** Missing on an older API; null when the product is not on sale in the store. */
+  sale?: { name: string; percent: number; stackWithMembership: boolean } | null
   available: boolean
 }
 
@@ -36,6 +40,8 @@ export type SaleItem = {
   variantColor: string
   qty: number
   price: string
+  originalPrice?: string | null
+  saleName?: string | null
   membershipDiscountEligible?: boolean
   discountAmount?: string
 }
@@ -74,6 +80,8 @@ export type ReceiptItem = {
   sku: string
   qty: number
   price: string
+  originalPrice?: string | null
+  saleName?: string | null
   lineTotal: string
   membershipDiscountEligible?: boolean
   discountAmount?: string
