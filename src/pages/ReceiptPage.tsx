@@ -59,7 +59,9 @@ export function ReceiptPage() {
 
   const data = receipt.data
   const discount = Number(data.discount?.amount ?? 0)
-  const saved = data.items.reduce((sum, item) => item.originalPrice ? sum + (Number(item.originalPrice) - Number(item.price)) * item.qty : sum, 0) + discount
+  const manual = data.manualDiscount ?? null
+  const manualAmount = Number(manual?.amount ?? 0)
+  const saved = data.items.reduce((sum, item) => item.originalPrice ? sum + (Number(item.originalPrice) - Number(item.price)) * item.qty : sum, 0) + discount + (manual?.kind === 'discount' ? manualAmount : 0)
   const itemCount = data.itemCount ?? data.items.reduce((count, item) => count + item.qty, 0)
   const date = new Date(data.createdAt)
 
@@ -114,10 +116,11 @@ export function ReceiptPage() {
         <dl className="thermal-totals">
           <div><dt>Subtotal</dt><dd>{amount(data.subtotal)}</dd></div>
           {discount > 0 && <div><dt>Member discount{data.discount?.tierName ? ` (${data.discount.tierName} ${Number(data.discount.percent)}%)` : ''}</dt><dd>-{amount(discount)}</dd></div>}
+          {manual && manualAmount > 0 && <div><dt>{manual.kind === 'pr' ? `PR giveaway${manual.recipient ? ` (${manual.recipient})` : ''}` : `Discount (${Number(manual.percent)}%)`}</dt><dd>-{amount(manualAmount)}</dd></div>}
           <div className="thermal-grand"><dt>TOTAL NPR</dt><dd>{amount(data.total)}</dd></div>
           {data.paymentMethod === 'split'
             ? <><div><dt>Paid by QR</dt><dd>{amount(data.qrAmount ?? 0)}</dd></div><div><dt>Paid by cash</dt><dd>{amount(data.cashAmount ?? 0)}</dd></div></>
-            : <div><dt>Paid by</dt><dd>{data.paymentMethod === 'qr' ? 'QR' : 'CASH'}</dd></div>}
+            : <div><dt>Paid by</dt><dd>{manual?.kind === 'pr' ? 'PR GIFT · NO PAYMENT' : data.paymentMethod === 'qr' ? 'QR' : 'CASH'}</dd></div>}
           <div><dt>Items</dt><dd>{itemCount}</dd></div>
         </dl>
 

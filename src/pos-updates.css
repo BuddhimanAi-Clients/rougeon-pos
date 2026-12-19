@@ -134,3 +134,44 @@
 .product-pick__body strong s,.ticket-lines article>strong s{margin-left:6px;color:#6b6b6b;font-size:.8em;font-weight:500}
 .ticket-lines article>strong s{display:block;margin:2px 0 0;text-align:right}
 .ticket-lines .sale-line-tag{display:block;margin-top:4px;color:#c4161f;font-size:11.5px;font-style:normal;font-weight:700}
+
+/* Manual discount and PR giveaway */
+.add-discount-button{width:100%;min-height:40px;margin-bottom:10px;display:flex;align-items:center;justify-content:center;gap:8px;border:1px dashed var(--line);background:#fff;color:var(--ink);font-size:10px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;cursor:pointer}
+.add-discount-button:hover:not(:disabled){border-color:var(--ink)}
+.add-discount-button:disabled{opacity:.45;cursor:not-allowed}
+.add-discount-button svg{width:15px;height:15px}
+.manual-discount-chip{margin-bottom:10px;padding:9px 10px;display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;align-items:center;gap:10px;border:1px solid var(--blue);background:#f1f2ff}
+.manual-discount-chip.pr{border-color:#b16cff;background:#f7f0ff}
+.manual-discount-chip>svg{width:18px;height:18px;color:var(--blue)}
+.manual-discount-chip.pr>svg{color:#8a3ee0}
+.manual-discount-chip strong{display:block;font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual-discount-chip small{display:block;color:var(--muted);font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.manual-discount-chip button{border:0;background:none;padding:4px;font-size:10px;font-weight:900;text-transform:uppercase;text-decoration:underline;cursor:pointer}
+.manual-discount-chip button svg{width:15px;height:15px;display:block}
+.pr-no-payment{margin-bottom:10px;padding:10px;display:flex;align-items:center;gap:10px;background:#f7f0ff;color:#5b2a94;font-size:11px;line-height:1.35}
+.pr-no-payment svg{flex:none;width:18px;height:18px}
+.complete-sale-button.pr{background:#d9b8ff}
+.discount-dialog{width:min(470px,100%);max-height:calc(100svh - 40px);overflow:auto}
+.discount-dialog form{display:grid;gap:12px;margin-top:16px}
+.discount-dialog form>div:last-child{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:4px}
+.discount-dialog label{display:grid;gap:6px;color:var(--muted);font-size:9px;font-weight:900;letter-spacing:.1em;text-transform:uppercase}
+.discount-dialog label input{min-height:44px;padding:0 12px;border:1px solid var(--line);background:#fff;outline:0;color:var(--ink);font-size:16px;letter-spacing:0;text-transform:none;font-weight:500}
+.discount-dialog label input:focus,.discount-value input:focus{border-color:var(--ink)}
+.discount-kinds{margin-top:14px;display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--ink)}
+.discount-kinds button{min-height:44px;display:flex;align-items:center;justify-content:center;gap:8px;border:0;background:#fff;font-size:11px;font-weight:900;text-transform:uppercase;letter-spacing:.06em;cursor:pointer}
+.discount-kinds button[aria-selected=true]{background:var(--ink);color:#fff}
+.discount-kinds svg{width:16px;height:16px}
+.discount-value{display:grid;grid-template-columns:auto 1fr;border:1px solid var(--line);background:#fff}
+.discount-value input{min-width:0;height:58px;padding:0 14px;border:0;border-left:1px solid var(--line);outline:0;font:34px Impact,sans-serif}
+.discount-mode{display:grid;grid-template-rows:1fr 1fr}
+.discount-mode button{width:52px;border:0;background:#fff;font-size:12px;font-weight:900;cursor:pointer;color:var(--muted)}
+.discount-mode button[aria-pressed=true]{background:var(--ink);color:#fff}
+.discount-chips{display:flex;flex-wrap:wrap;gap:6px}
+.discount-chips button{min-height:34px;padding:0 11px;border:1px solid var(--line);background:#fff;font-size:11px;font-weight:700;cursor:pointer}
+.discount-chips button[aria-pressed=true]{border-color:var(--ink);background:var(--ink);color:#fff}
+.discount-preview{color:var(--ink);font-size:12px;font-weight:700}
+.discount-note{color:var(--muted);font-size:10px}
+.discount-dialog .pos-primary-button:disabled{opacity:.5;cursor:not-allowed}
+.pr-confirm{border-top-color:#b16cff}
+.pr-confirm>span b{color:var(--ink)}
+.pr-confirm>strong small{display:block;margin-top:6px;font:700 11px Inter,Arial,sans-serif;color:var(--muted);text-transform:uppercase;letter-spacing:.06em}

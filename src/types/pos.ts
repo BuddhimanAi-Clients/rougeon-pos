@@ -60,6 +60,12 @@ export type Sale = {
   membershipDiscountWaivedPercent?: string
   membershipDiscountWaivedAmount?: string
   membershipDiscountWaivedReason?: string | null
+  /** A discount chosen at the till; pr means the items were given away free. */
+  manualDiscountKind?: 'discount' | 'pr' | null
+  manualDiscountPercent?: string
+  manualDiscountAmount?: string
+  manualDiscountReason?: string | null
+  prRecipient?: string | null
   total: string
   paymentMethod: PaymentMethod
   /** How the total was paid; a split sale has part in each. */
@@ -95,6 +101,7 @@ export type Receipt = {
   itemCount?: number
   subtotal: string
   discount?: { amount: string; percent: string; tierName: string | null; waived: boolean }
+  manualDiscount?: { kind: 'discount' | 'pr'; percent: string; amount: string; recipient: string | null } | null
   total: string
   paymentMethod: PaymentMethod
   cashAmount?: string

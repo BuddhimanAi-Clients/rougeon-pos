@@ -1,7 +1,7 @@
 import { Img } from '../components/Img'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Check, ImageOff, Split, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
+import { Banknote, Check, Gift, ImageOff, Percent, Split, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { ApiError, apiRequest } from '../lib/api'
@@ -40,6 +40,22 @@ function memberDiscount(lines: Line[], percent: number) {
   return round(round(base * percent / 100) + beyondSale)
 }
 
+/** A discount chosen at the till. pr: the items are given away free (PR, seeding, gifts). */
+type ManualDiscount =
+  | { kind: 'discount'; mode: 'percent' | 'amount'; value: number; reason: string }
+  | { kind: 'pr'; recipient: string; reason: string }
+
+const DISCOUNT_REASONS = ['Damaged / stained item', 'Loyal customer', 'Staff purchase', 'Price match', 'Bulk purchase']
+const PR_REASONS = ['Influencer seeding', 'Photoshoot', 'Collaboration', 'Gift', 'Event / giveaway']
+
+/** The server's rule: a percentage of what is left after the member discount, an amount capped at it, PR takes everything. */
+function manualOff(discount: ManualDiscount | null, afterMember: number) {
+  if (!discount) return 0
+  if (discount.kind === 'pr') return afterMember
+  if (discount.mode === 'percent') return round(afterMember * discount.value / 100)
+  return Math.min(discount.value, afterMember)
+}
+
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL']
 function sizeRank(size: string) {
   const index = SIZE_ORDER.indexOf(size.trim().toUpperCase())
@@ -65,6 +81,9 @@ export function NewSalePage() {
   const [applyDiscount, setApplyDiscount] = useState(true)
   const [waiverReason, setWaiverReason] = useState('')
   const [dobCalendar, setDobCalendar] = useState<'AD' | 'BS'>('AD')
+  const [manual, setManual] = useState<ManualDiscount | null>(null)
+  const [discountOpen, setDiscountOpen] = useState(false)
+  const isPr = manual?.kind === 'pr'
   const searchInput = useRef<HTMLInputElement>(null)
   const tillPane = useRef<HTMLElement>(null)
 
@@ -122,12 +141,15 @@ export function NewSalePage() {
   }
   const subtotal = lines.reduce((sum, line) => sum + Number(line.variant.price) * line.qty, 0)
   const saleSavings = lines.reduce((sum, line) => line.variant.originalPrice ? sum + (Number(line.variant.originalPrice) - Number(line.variant.price)) * line.qty : sum, 0)
-  const memberPercent = customer ? Number(customer.discountPercent ?? 0) : 0
+  // A PR giveaway is free, so the member discount does not apply to it.
+  const memberPercent = customer && !isPr ? Number(customer.discountPercent ?? 0) : 0
   const entitledDiscount = memberDiscount(lines, memberPercent)
   const discountWithheld = entitledDiscount > 0 && !applyDiscount
   const discountPercent = discountWithheld ? 0 : memberPercent
   const discountAmount = discountWithheld ? 0 : entitledDiscount
-  const estimatedTotal = subtotal - discountAmount
+  const manualAmount = manualOff(manual, subtotal - discountAmount)
+  const tooLarge = manual?.kind === 'discount' && manual.mode === 'amount' && manual.value > subtotal - discountAmount
+  const estimatedTotal = round(subtotal - discountAmount - manualAmount)
   const isSplit = paymentMethod === 'split'
   const usesQr = paymentMethod === 'qr' || isSplit
   const splitQr = Math.round((Number(splitQrInput) || 0) * 100) / 100
@@ -174,13 +196,16 @@ export function NewSalePage() {
   const complete = useMutation({
     mutationFn: async () => {
       if (!navigator.onLine) throw new Error('Reconnect before completing this sale.')
-      if (!customer) throw new Error('Select a customer before completing this sale.')
+      if (!customer && !isPr) throw new Error('Select a customer before completing this sale.')
       return (await apiRequest<{ data: Sale }>('/api/v1/pos/sales', {
         method: 'POST',
         body: JSON.stringify({
-          customerProfileId: customer.id,
-          paymentMethod,
-          ...(isSplit ? { split: { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } } : {}),
+          ...(customer ? { customerProfileId: customer.id } : {}),
+          paymentMethod: isPr ? 'cash' : paymentMethod,
+          ...(manual ? { manualDiscount: manual.kind === 'pr'
+            ? { kind: 'pr', recipient: manual.recipient, reason: manual.reason }
+            : { kind: 'discount', [manual.mode]: manual.mode === 'percent' ? String(manual.value) : manual.value.toFixed(2), reason: manual.reason } } : {}),
+          ...(isSplit && !isPr ? { split: { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } } : {}),
           items: lines.map(line => ({ variantId: line.variant.id, qty: line.qty })),
           // Only an API that knows about sales accepts this check.
           ...(lines.every(line => line.product.sale !== undefined) ? { expectedSubtotal: subtotal.toFixed(2) } : {}),
@@ -188,7 +213,7 @@ export function NewSalePage() {
         }),
       })).data
     },
-    onSuccess: sale => { setLines([]); setSplitQrInput(''); setPaymentMethod('cash'); selectCustomer(null); navigate('/success', { state: { kind: 'synced', sale } }) },
+    onSuccess: sale => { setLines([]); setSplitQrInput(''); setPaymentMethod('cash'); setManual(null); selectCustomer(null); navigate('/success', { state: { kind: 'synced', sale } }) },
     onError: (error: Error) => {
       toast.error(error.message)
       if (error instanceof ApiError && error.code === 'PRICES_CHANGED') refreshTicketPrices().catch(() => toast.error('The new prices did not load. Remove the items and add them again.'))
@@ -268,20 +293,37 @@ export function NewSalePage() {
         <button className="ticket-remove" onClick={() => quantity(line.variant.id, 0)}><Trash2 /></button>
       </article>) : <div className="empty-ticket"><ShoppingCart /><p>Add a variant to begin.</p></div>}</div>
       <div className="till-bottom">
-        <div className="payment-methods"><p>PAYMENT METHOD</p><button className={paymentMethod === 'cash' ? 'selected' : ''} onClick={() => setPaymentMethod('cash')}><Banknote />Cash</button><button className={paymentMethod === 'qr' ? 'selected' : ''} onClick={() => setPaymentMethod('qr')}><QrCode />QR</button><button className={isSplit ? 'selected' : ''} onClick={() => setPaymentMethod('split')}><Split />Split</button></div>
-        {isSplit && <div className="split-amounts"><label><span>QR amount</span><input inputMode="decimal" placeholder="0" value={splitQrInput} onChange={event => setSplitQrInput(event.target.value.replace(/[^0-9.]/g, ''))} /></label><label><span>Cash amount</span><input inputMode="decimal" placeholder="0" value={splitQr > 0 && splitCash >= 0 ? String(splitCash) : ''} onChange={event => { const cash = Number(event.target.value.replace(/[^0-9.]/g, '')) || 0; setSplitQrInput(cash > 0 && cash < estimatedTotal ? String(Math.round((estimatedTotal - cash) * 100) / 100) : '') }} /></label><small className={splitQrInput && !splitValid ? 'invalid' : ''}>{!lines.length ? 'Add items first, then enter one amount; the other fills in.' : splitValid ? `QR ${money.format(splitQr)} + cash ${money.format(splitCash)} = ${money.format(estimatedTotal)}` : splitQrInput ? `Each part must be more than zero and together equal ${money.format(estimatedTotal)}.` : 'Enter one amount; the other fills in.'}</small></div>}
-        <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}<span>Estimated total</span><strong>{money.format(estimatedTotal)}</strong></div>
+        {manual ? <div className={`manual-discount-chip ${isPr ? 'pr' : ''}`}>
+          {isPr ? <Gift /> : <Percent />}
+          <div><strong>{isPr ? `PR giveaway · ${manual.recipient}` : manual.mode === 'percent' ? `${manual.value}% off` : `${money.format(manual.value)} off`}</strong><small>{manual.reason}</small></div>
+          <button type="button" onClick={() => setDiscountOpen(true)}>Edit</button>
+          <button type="button" aria-label="Remove discount" onClick={() => setManual(null)}><X /></button>
+        </div> : <button type="button" className="add-discount-button" disabled={!lines.length} onClick={() => setDiscountOpen(true)}><Percent />Discount or PR giveaway</button>}
+        {isPr ? <div className="pr-no-payment"><Gift /><span>No payment. Items leave stock as a PR giveaway and do not count as sales.</span></div> : <><div className="payment-methods"><p>PAYMENT METHOD</p><button className={paymentMethod === 'cash' ? 'selected' : ''} onClick={() => setPaymentMethod('cash')}><Banknote />Cash</button><button className={paymentMethod === 'qr' ? 'selected' : ''} onClick={() => setPaymentMethod('qr')}><QrCode />QR</button><button className={isSplit ? 'selected' : ''} onClick={() => setPaymentMethod('split')}><Split />Split</button></div>
+        {isSplit && <div className="split-amounts"><label><span>QR amount</span><input inputMode="decimal" placeholder="0" value={splitQrInput} onChange={event => setSplitQrInput(event.target.value.replace(/[^0-9.]/g, ''))} /></label><label><span>Cash amount</span><input inputMode="decimal" placeholder="0" value={splitQr > 0 && splitCash >= 0 ? String(splitCash) : ''} onChange={event => { const cash = Number(event.target.value.replace(/[^0-9.]/g, '')) || 0; setSplitQrInput(cash > 0 && cash < estimatedTotal ? String(Math.round((estimatedTotal - cash) * 100) / 100) : '') }} /></label><small className={splitQrInput && !splitValid ? 'invalid' : ''}>{!lines.length ? 'Add items first, then enter one amount; the other fills in.' : splitValid ? `QR ${money.format(splitQr)} + cash ${money.format(splitCash)} = ${money.format(estimatedTotal)}` : splitQrInput ? `Each part must be more than zero and together equal ${money.format(estimatedTotal)}.` : 'Enter one amount; the other fills in.'}</small></div>}</>}
+        <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}{manual && manualAmount > 0 && <><span>{isPr ? 'PR giveaway · 100%' : manual.mode === 'percent' ? `Discount · ${manual.value}%` : 'Discount'}</span><strong>−{money.format(manualAmount)}</strong></>}<span>{isPr ? 'To pay' : 'Estimated total'}</span><strong>{money.format(estimatedTotal)}</strong></div>
         {!navigator.onLine && <div className="offline-notice"><WifiOff /> Reconnect to complete this membership sale.</div>}
-        <button className="complete-sale-button" disabled={!lines.length || !customer || complete.isPending || !navigator.onLine} onClick={() => { if (!customer) toast.error('Select a customer first'); else if (reasonMissing) toast.error('Enter a reason for removing the member discount'); else if (isSplit && !splitValid) toast.error('Enter how much is paid by QR and how much in cash'); else setConfirming(true) }}>{complete.isPending ? 'Processing…' : 'Complete sale'}<span>→</span></button>
+        <button className={`complete-sale-button ${isPr ? 'pr' : ''}`} disabled={!lines.length || (!customer && !isPr) || complete.isPending || !navigator.onLine || tooLarge} onClick={() => { if (!customer && !isPr) toast.error('Select a customer first'); else if (tooLarge) toast.error('The discount is more than the ticket total'); else if (reasonMissing) toast.error('Enter a reason for removing the member discount'); else if (isSplit && !splitValid) toast.error('Enter how much is paid by QR and how much in cash'); else setConfirming(true) }}>{complete.isPending ? 'Processing…' : isPr ? 'Record PR giveaway' : 'Complete sale'}<span>→</span></button>
         <small>Membership totals are estimated here and rechecked by the server at payment.</small>
       </div>
     </aside></main>
     {/* On phones and small tablets the ticket sits below the catalogue; this bar jumps to it. */}
     <button type="button" className={`ticket-jump ${itemCount ? 'has-items' : ''}`} onClick={() => tillPane.current?.scrollIntoView({ behavior: 'smooth' })}>
-      <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{customer ? ` · ${customer.fullName}` : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
+      <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{isPr ? ` · PR for ${manual.recipient}` : customer ? ` · ${customer.fullName}` : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
     </button>
     {confirming && <div className="sale-confirm-backdrop" role="dialog" aria-modal="true">
-      <section className={`sale-confirm ${usesQr ? 'with-qr' : ''}`}>
+      {isPr ? <section className="sale-confirm pr-confirm">
+        <button className="sale-confirm-close" onClick={() => setConfirming(false)}><X /></button>
+        <p>PR GIVEAWAY</p>
+        <h2>GIVE AWAY {itemCount} {itemCount === 1 ? 'ITEM' : 'ITEMS'}?</h2>
+        <span>To <b>{manual.recipient}</b> · {manual.reason}</span>
+        <strong>{money.format(subtotal)}<small> worth of stock · customer pays {money.format(0)}</small></strong>
+        <em className="sale-qr-hint">Stock goes down now and is recorded under your name as a PR giveaway.</em>
+        <div>
+          <button className="pos-secondary-button" onClick={() => setConfirming(false)}>Review ticket</button>
+          <button className="pos-primary-button" onClick={() => { setConfirming(false); complete.mutate() }}><Gift />Record giveaway</button>
+        </div>
+      </section> : <section className={`sale-confirm ${usesQr ? 'with-qr' : ''}`}>
         <button className="sale-confirm-close" onClick={() => setConfirming(false)}><X /></button>
         <p>{isSplit ? 'SPLIT PAYMENT' : paymentMethod === 'qr' ? 'QR PAYMENT' : 'CONFIRM TRANSACTION'}</p>
         <h2>{isSplit ? `SCAN ${money.format(splitQr)}` : paymentMethod === 'qr' ? 'SCAN TO PAY' : 'COMPLETE SALE?'}</h2>
@@ -293,7 +335,7 @@ export function NewSalePage() {
             </>
             : <div className="sale-qr-state"><ImageOff /><span>No payment QR is set up. Ask an admin to upload one under Payment QR, or use the counter QR.</span><button type="button" onClick={() => paymentQr.refetch()}>Try again</button></div>}
         </div>}
-        <span>{lines.reduce((count, line) => count + line.qty, 0)} items · {paymentMethod.toUpperCase()}{discountWithheld ? ' · member discount removed' : ''}</span>
+        <span>{lines.reduce((count, line) => count + line.qty, 0)} items · {paymentMethod.toUpperCase()}{discountWithheld ? ' · member discount removed' : ''}{manual?.kind === 'discount' ? ` · ${manual.mode === 'percent' ? `${manual.value}%` : money.format(manual.value)} off` : ''}</span>
         <strong>{money.format(estimatedTotal)}</strong>
         {isSplit && <dl className="sale-split"><dt>Collect by QR</dt><dd>{money.format(splitQr)}</dd><dt>Collect in cash</dt><dd>{money.format(splitCash)}</dd></dl>}
         {usesQr && <em className="sale-qr-hint">{isSplit ? 'Confirm only after the QR payment shows as successful and the cash is in hand.' : 'Confirm only after the customer shows the successful payment.'}</em>}
@@ -301,7 +343,53 @@ export function NewSalePage() {
           <button className="pos-secondary-button" onClick={() => setConfirming(false)}>Review ticket</button>
           <button className="pos-primary-button" onClick={() => { setConfirming(false); complete.mutate() }}><Check />{isSplit ? 'Both received' : paymentMethod === 'qr' ? 'Payment received' : 'Confirm sale'}</button>
         </div>
-      </section>
+      </section>}
     </div>}
+    {discountOpen && <DiscountDialog current={manual} afterMember={subtotal - discountAmount} onClose={() => setDiscountOpen(false)} onApply={next => { setManual(next); setDiscountOpen(false); if (next.kind === 'pr') setSplitQrInput('') }} />}
   </>
+}
+
+/** Pick a discount (percent or amount) or mark the ticket as a PR giveaway. A reason is always kept. */
+function DiscountDialog({ current, afterMember, onClose, onApply }: { current: ManualDiscount | null; afterMember: number; onClose: () => void; onApply: (discount: ManualDiscount) => void }) {
+  const [kind, setKind] = useState<'discount' | 'pr'>(current?.kind ?? 'discount')
+  const [mode, setMode] = useState<'percent' | 'amount'>(current?.kind === 'discount' ? current.mode : 'percent')
+  const [value, setValue] = useState(current?.kind === 'discount' ? String(current.value) : '')
+  const [recipient, setRecipient] = useState(current?.kind === 'pr' ? current.recipient : '')
+  const [reason, setReason] = useState(current?.reason ?? '')
+  const number = Number(value)
+  const preview = kind === 'discount' && number > 0 ? manualOff({ kind, mode, value: number, reason }, afterMember) : 0
+  const problem = kind === 'pr'
+    ? recipient.trim().length < 2 ? 'Enter who the items are for' : reason.trim().length < 3 ? 'Choose or type a reason' : ''
+    : !(number > 0) ? 'Enter the discount' : mode === 'percent' && number > 100 ? 'At most 100%' : mode === 'amount' && number > afterMember ? `At most ${money.format(afterMember)}` : reason.trim().length < 3 ? 'Choose or type a reason' : ''
+  const reasons = kind === 'pr' ? PR_REASONS : DISCOUNT_REASONS
+  return <div className="sale-confirm-backdrop" role="dialog" aria-modal="true" aria-label="Discount or PR giveaway">
+    <section className="sale-confirm discount-dialog">
+      <button className="sale-confirm-close" onClick={onClose} aria-label="Close"><X /></button>
+      <p>TICKET ADJUSTMENT</p><h2>{kind === 'pr' ? 'PR GIVEAWAY' : 'DISCOUNT'}</h2>
+      <div className="discount-kinds" role="tablist">
+        <button type="button" role="tab" aria-selected={kind === 'discount'} onClick={() => { setKind('discount'); setReason('') }}><Percent />Discount</button>
+        <button type="button" role="tab" aria-selected={kind === 'pr'} onClick={() => { setKind('pr'); setReason('') }}><Gift />PR / gift (100%)</button>
+      </div>
+      <form onSubmit={event => { event.preventDefault(); if (problem) return; onApply(kind === 'pr' ? { kind, recipient: recipient.trim(), reason: reason.trim() } : { kind, mode, value: mode === 'percent' ? number : round(number), reason: reason.trim() }) }}>
+        {kind === 'discount' ? <>
+          <div className="discount-value">
+            <div className="discount-mode"><button type="button" aria-pressed={mode === 'percent'} onClick={() => setMode('percent')}>%</button><button type="button" aria-pressed={mode === 'amount'} onClick={() => setMode('amount')}>Rs.</button></div>
+            <input autoFocus inputMode="decimal" value={value} onChange={event => setValue(event.target.value.replace(/[^0-9.]/g, ''))} placeholder={mode === 'percent' ? '10' : '500'} aria-label={mode === 'percent' ? 'Discount percent' : 'Discount amount'} />
+          </div>
+          {mode === 'percent' && <div className="discount-chips">{[5, 10, 15, 20, 25].map(option => <button type="button" key={option} aria-pressed={number === option} onClick={() => setValue(String(option))}>{option}%</button>)}</div>}
+          <small className="discount-preview">{preview > 0 ? `−${money.format(preview)} · customer pays ${money.format(round(afterMember - preview))}` : `Ticket after member discount: ${money.format(afterMember)}`}</small>
+        </> : <>
+          <label>Who is it for?<input autoFocus value={recipient} maxLength={120} onChange={event => setRecipient(event.target.value)} placeholder="Name, @instagram or outlet" /></label>
+          <small className="discount-preview">Free for the recipient. {money.format(afterMember)} of stock leaves as PR and is reported separately from sales.</small>
+        </>}
+        <label>Reason<input value={reason} maxLength={300} onChange={event => setReason(event.target.value)} placeholder={kind === 'pr' ? 'e.g. Instagram seeding for winter drop' : 'Why this discount?'} /></label>
+        <div className="discount-chips">{reasons.map(option => <button type="button" key={option} aria-pressed={reason === option} onClick={() => setReason(option)}>{option}</button>)}</div>
+        <small className="discount-note">Saved with the sale under your name.</small>
+        <div>
+          <button type="button" className="pos-secondary-button" onClick={onClose}>Cancel</button>
+          <button className="pos-primary-button" disabled={Boolean(problem)} title={problem}>{kind === 'pr' ? <Gift /> : <Check />}{problem || (kind === 'pr' ? 'Mark as PR' : 'Apply discount')}</button>
+        </div>
+      </form>
+    </section>
+  </div>
 }
