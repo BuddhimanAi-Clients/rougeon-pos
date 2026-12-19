@@ -7,6 +7,7 @@ import { toast } from 'sonner'
 import { ApiError, apiRequest } from '../lib/api'
 import { readCatalog, saveCatalog } from '../lib/offline-db'
 import type { CatalogProduct, CatalogVariant, PaymentMethod, PaymentQr, Sale } from '../types/pos'
+import { Select } from '../components/Select'
 
 type ProductResponse = { data: CatalogProduct[]; pagination: { total: number } }
 type Line = { product: CatalogProduct; variant: CatalogVariant; qty: number }
@@ -238,7 +239,7 @@ export function NewSalePage() {
         <label>Full name<input name="fullName" required /></label>
         <label>Phone<input name="phone" type="tel" inputMode="tel" autoComplete="off" placeholder="98XXXXXXXX" required /></label>
         <label>Email<input name="email" type="email" inputMode="email" autoComplete="off" required /></label>
-        <label>Birthday calendar<select value={dobCalendar} onChange={event => setDobCalendar(event.target.value as 'AD' | 'BS')}><option value="AD">AD (English)</option><option value="BS">BS (Nepali)</option></select></label>
+        <label>Birthday calendar<Select value={dobCalendar} onChange={event => setDobCalendar(event.target.value as 'AD' | 'BS')}><option value="AD">AD (English)</option><option value="BS">BS (Nepali)</option></Select></label>
         {dobCalendar === 'AD'
           ? <label>Date of birth<input key="ad" name="dob" type="date" max={new Date().toISOString().slice(0, 10)} required /></label>
           : <label>Date of birth (BS, YYYY-MM-DD)<input key="bs" name="dob" pattern="\d{4}-\d{1,2}-\d{1,2}" placeholder="2057-05-15" required /></label>}

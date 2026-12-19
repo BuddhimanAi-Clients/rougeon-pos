@@ -1,2 +1,44 @@
 :root { font-family: Inter, ui-sans-serif, system-ui, sans-serif; color: #111217; background: #f3f4f2; font-synthesis: none; text-rendering: optimizeLegibility; -webkit-font-smoothing: antialiased; --ink:#111217; --paper:#f3f4f2; --white:#fff; --line:#d5d7d2; --muted:#747873; --lime:#c9ff3d; --blue:#5d69ff; --danger:#d84949; }
-*{box-sizing:border-box} body{margin:0;min-width:320px;min-height:100vh;background:var(--paper)} button,input,select{font:inherit} button,a{-webkit-tap-highlight-color:transparent} a{color:inherit} img{display:block;max-width:100%} #root{min-height:100vh}
+*{box-sizing:border-box} body{margin:0;min-width:320px;min-height:100vh;background:var(--paper)} button,input,:is(select,.ui-select){font:inherit} button,a{-webkit-tap-highlight-color:transparent} a{color:inherit} img{display:block;max-width:100%} #root{min-height:100vh}
+
+/* Installed app: offline banner and update prompt */
+.pwa-offline{position:fixed;left:50%;top:82px;z-index:1000;transform:translateX(-50%);width:min(620px,calc(100vw - 24px));display:flex;align-items:center;gap:10px;padding:11px 14px;background:#111217;color:#fff;font-size:12px;line-height:1.4;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.pwa-offline svg{flex:none;width:18px;height:18px;color:#ffb547}
+.pwa-offline strong{color:#ffb547}
+.pwa-update{position:fixed;right:16px;bottom:16px;z-index:1000;display:flex;align-items:center;gap:12px;padding:10px 10px 10px 14px;background:#111217;color:#fff;font-size:12px;box-shadow:0 10px 30px rgba(0,0,0,.25)}
+.pwa-update button{display:flex;align-items:center;gap:6px;min-height:34px;padding:0 12px;border:0;background:#c9ff3d;color:#111217;font-size:11px;font-weight:900;text-transform:uppercase;cursor:pointer}
+.pwa-update svg{width:14px;height:14px}
+@media(max-width:640px){.pwa-update{left:12px;right:12px;bottom:12px;justify-content:space-between}.pwa-offline{top:72px}}
+
+/* Store-style dropdown (components/Select.tsx) */
+.ui-select{display:inline-flex;align-items:center;justify-content:space-between;gap:8px;min-width:0;padding:9px 10px;border:1px solid var(--line);background:#fff;color:var(--ink);font:inherit;font-size:12.5px;line-height:1.3;text-align:left;cursor:pointer}
+.ui-select:disabled{opacity:.55;cursor:not-allowed}
+.ui-select:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+.ui-select.open{border-color:var(--ink)}
+.ui-select-value{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ui-select-value.placeholder{color:var(--muted,#777)}
+.ui-select-chevron{flex:none;width:15px;height:15px;opacity:.65;transition:transform .15s ease}
+.ui-select.open .ui-select-chevron{transform:rotate(180deg)}
+select.ui-select-native{position:absolute!important;width:1px!important;height:1px!important;min-height:0!important;margin:0!important;padding:0!important;border:0!important;opacity:0!important;pointer-events:none!important;overflow:hidden!important}
+.ui-select-list{z-index:2000;margin:0;padding:4px;list-style:none;background:#fff;color:var(--ink);font-size:13px;overflow-y:auto;overscroll-behavior:contain;outline:none}
+.ui-select-menu{position:fixed;border:1px solid var(--ink);box-shadow:0 14px 34px rgba(0,0,0,.16)}
+.ui-select-option{min-height:36px;padding:8px 10px;display:flex;align-items:center;justify-content:space-between;gap:12px;cursor:pointer;user-select:none}
+.ui-select-option span{min-width:0;overflow-wrap:anywhere}
+.ui-select-option.active{background:#f1f1ee}
+.ui-select-option.selected{font-weight:700}
+.ui-select-option svg{flex:none;width:15px;height:15px}
+.ui-select-option[aria-disabled=true]{opacity:.4;cursor:not-allowed}
+.ui-select-group{padding:10px 10px 4px;color:var(--muted,#777);font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.ui-select-backdrop{position:fixed;inset:0;z-index:1999;background:rgba(10,10,12,.45);animation:ui-select-fade .15s ease}
+.ui-select-sheet{position:fixed;left:0;right:0;bottom:0;max-height:min(72vh,560px);padding:0 8px calc(10px + env(safe-area-inset-bottom));border-top:3px solid var(--ink);box-shadow:0 -12px 40px rgba(0,0,0,.25);animation:ui-select-up .2s ease}
+.ui-select-sheet .ui-select-option{min-height:50px;padding:12px;font-size:15px;border-bottom:1px solid var(--line)}
+.ui-select-sheet .ui-select-option:last-child{border-bottom:0}
+.ui-select-sheet-head{position:sticky;top:0;z-index:1;display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 -8px;padding:14px 16px;background:#fff;border-bottom:1px solid var(--line);font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase}
+.ui-select-sheet-head button{min-height:34px;padding:0 14px;border:0;background:var(--ink);color:#fff;font:inherit;font-size:11px;cursor:pointer}
+@keyframes ui-select-up{from{transform:translateY(100%)}to{transform:none}}
+@keyframes ui-select-fade{from{opacity:0}to{opacity:1}}
+@media(prefers-reduced-motion:reduce){.ui-select-sheet,.ui-select-backdrop{animation:none}.ui-select-chevron{transition:none}}
+.pwa-offline.missing{background:#3a1f00}
+/* Page rules such as "label span" must not restyle or hide the dropdown's text. */
+.ui-select>.ui-select-value{display:block!important;flex:1 1 auto;margin:0;padding:0;font:inherit;color:inherit;text-transform:none;letter-spacing:normal;opacity:1}
+.ui-select>.ui-select-value.placeholder{color:var(--muted,#777)}

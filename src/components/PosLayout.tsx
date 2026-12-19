@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Cake, ChartNoAxesCombined, Cloud, CloudOff, History, LogOut, Menu, RefreshCw, ShoppingCart, Users, X } from 'lucide-react'
 import { NavLink, Outlet } from 'react-router-dom'
 import { authClient } from '../lib/auth-client'
 import type { UserRole } from '../types/pos'
+import { usePwa } from '../lib/pwa'
 
 export function RequireStaff() {
   const { data: session, isPending } = authClient.useSession()
@@ -15,13 +16,9 @@ export function RequireStaff() {
 
 function PosLayout() {
   const { data: session } = authClient.useSession()
-  const [online, setOnline] = useState(navigator.onLine)
+  // Offline when the device has no connection or the app is showing saved data (server unreachable).
+  const online = !usePwa().offline
   const [menu, setMenu] = useState(false)
-  useEffect(() => {
-    const update = () => setOnline(navigator.onLine)
-    window.addEventListener('online', update); window.addEventListener('offline', update)
-    return () => { window.removeEventListener('online', update); window.removeEventListener('offline', update) }
-  }, [])
   const user = session?.user as { name?: string; role?: string } | undefined
   const links = <><NavLink to="/sale" onClick={() => setMenu(false)}><ShoppingCart /> New sale</NavLink><NavLink to="/dashboard" onClick={() => setMenu(false)}><ChartNoAxesCombined /> Dashboard</NavLink><NavLink to="/customers" onClick={() => setMenu(false)}><Users /> Customers</NavLink><NavLink to="/birthdays" onClick={() => setMenu(false)}><Cake /> Birthdays</NavLink><NavLink to="/history" onClick={() => setMenu(false)}><History /> History</NavLink><NavLink to="/sync" onClick={() => setMenu(false)}><RefreshCw /> Sync status</NavLink></>
   return (

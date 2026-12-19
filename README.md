@@ -67,3 +67,20 @@ src/
 ├── lib/               api.ts (fetch wrapper), auth-client.ts, offline-db.ts (IndexedDB queue + catalogue cache)
 └── types/pos.ts       API response types
 ```
+
+## Installable app (PWA) and offline read-only mode
+
+The built app installs as its own app (Chrome/Edge "Install", iOS/Android "Add to Home Screen").
+`pwa.vite.ts` writes `dist/sw.js` on `pnpm build` from `pwa/sw.template.js`; there is no service worker in `pnpm dev`.
+
+- The app (scripts, styles, everything in `public/` up to 1 MB) is saved on install, so it opens with no connection.
+- API reads are network-first and saved; offline, the saved copy is shown with a banner
+  ("Offline · read-only", with how old it is, or that the screen was never opened on this device).
+- Offline the app is read-only: `apiRequest` refuses POST/PATCH/PUT/DELETE while the device is offline,
+  and React Query mutations fail at once instead of replaying later. Nothing is queued.
+- Product photos are saved as they are viewed (up to 300).
+- Signing in or out wipes the saved API data (shared devices).
+- A new deploy shows "A new version is ready · Reload"; the app checks every 30 minutes and on return to the tab.
+- `vercel.json` serves `sw.js` and the manifest uncached.
+
+Dropdowns use `components/Select.tsx` (store-style list; a bottom sheet on phones) instead of `<select>`.
