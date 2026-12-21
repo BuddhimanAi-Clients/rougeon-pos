@@ -10,7 +10,7 @@ import type { CatalogProduct, CatalogVariant, PaymentMethod, PaymentQr, Sale } f
 import { Select } from '../components/Select'
 import { PrDeliveryFields } from '../components/PrDeliveryFields'
 import { areaLabel } from '../lib/delivery'
-import { deliveryProblem, EMPTY_DELIVERY, type PrDelivery } from '../lib/pr-delivery'
+import { deliveryProblem, EMPTY_DELIVERY, usePrReceivers, type PrDelivery } from '../lib/pr-delivery'
 
 type ProductResponse = { data: CatalogProduct[]; pagination: { total: number } }
 type Line = { product: CatalogProduct; variant: CatalogVariant; qty: number }
@@ -362,12 +362,14 @@ function DiscountDialog({ current, customer, afterMember, onClose, onApply }: { 
   const [value, setValue] = useState(current?.kind === 'discount' ? String(current.value) : '')
   const [recipient, setRecipient] = useState(current?.kind === 'pr' ? current.recipient : '')
   const [courier, setCourier] = useState(current?.kind === 'pr' && Boolean(current.delivery))
+  // An older server would record the giveaway and lose the address, so courier waits for this answer.
+  const courierReady = usePrReceivers('', courier)
   const [delivery, setDelivery] = useState<PrDelivery>((current?.kind === 'pr' ? current.delivery : undefined) ?? EMPTY_DELIVERY)
   const [reason, setReason] = useState(current?.reason ?? '')
   const number = Number(value)
   const preview = kind === 'discount' && number > 0 ? manualOff({ kind, mode, value: number, reason }, afterMember) : 0
   const problem = kind === 'pr'
-    ? recipient.trim().length < 2 ? 'Enter who the items are for' : courier && deliveryProblem(delivery) ? deliveryProblem(delivery) : reason.trim().length < 3 ? 'Choose or type a reason' : ''
+    ? recipient.trim().length < 2 ? 'Enter who the items are for' : courier && courierReady.isError ? 'Courier is not available yet' : courier && !courierReady.isSuccess ? 'One moment…' : courier && deliveryProblem(delivery) ? deliveryProblem(delivery) : reason.trim().length < 3 ? 'Choose or type a reason' : ''
     : !(number > 0) ? 'Enter the discount' : mode === 'percent' && number > 100 ? 'At most 100%' : mode === 'amount' && number > afterMember ? `At most ${money.format(afterMember)}` : reason.trim().length < 3 ? 'Choose or type a reason' : ''
   /** Choosing the courier fills in what the till already knows. */
   function chooseWay(next: boolean) {

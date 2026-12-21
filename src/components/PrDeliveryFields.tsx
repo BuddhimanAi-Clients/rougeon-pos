@@ -1,11 +1,7 @@
-import { useQuery } from '@tanstack/react-query'
 import { Hand, Home, RotateCcw, Store, Truck } from 'lucide-react'
-import { apiRequest } from '../lib/api'
 import { areaLabel, useDeliveryQuote } from '../lib/delivery'
-import type { PrDelivery } from '../lib/pr-delivery'
+import { usePrReceivers, type PrDelivery, type PrReceiver } from '../lib/pr-delivery'
 import { DeliveryAreaSelect } from './DeliveryAreaSelect'
-
-type Receiver = PrDelivery & { recipient: string }
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
 
@@ -16,14 +12,10 @@ export function PrDeliveryFields({ recipient, courier, delivery, onCourier, onDe
   delivery: PrDelivery
   onCourier: (courier: boolean) => void
   onDelivery: (delivery: PrDelivery) => void
-  onReceiver: (receiver: Receiver) => void
+  onReceiver: (receiver: PrReceiver) => void
 }) {
   const search = recipient.trim()
-  const receivers = useQuery({
-    queryKey: ['pr-receivers', search],
-    enabled: courier,
-    queryFn: async () => (await apiRequest<{ data: Receiver[] }>(`/api/v1/pos/sales/pr-receivers${search ? `?search=${encodeURIComponent(search)}` : ''}`)).data,
-  })
+  const receivers = usePrReceivers(search, courier)
   const quote = useDeliveryQuote(courier ? delivery.branch : '')
   const options = quote.data ?? []
   const chosen = options.find((option) => option.deliveryType === delivery.deliveryType) ?? options[0]
