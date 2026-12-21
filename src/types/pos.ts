@@ -74,9 +74,23 @@ export type Sale = {
   needsReview: boolean
   createdAt: string
   items: SaleItem[]
+  /** A PR giveaway sent by courier; empty when it was handed over. */
+  delivery?: SaleDelivery | null
 }
 
-export type SaleListItem = Pick<Sale, 'id' | 'saleNumber' | 'subtotal' | 'total' | 'paymentMethod' | 'cashAmount' | 'qrAmount' | 'needsReview' | 'createdAt'>
+export type SaleDelivery = {
+  orderNumber: string
+  status: 'pending' | 'confirmed' | 'packed' | 'shipped' | 'delivered' | 'cancelled'
+  name: string | null
+  phone: string | null
+  address: string | null
+  branch: string | null
+  deliveryType: string
+  trackingId: string | null
+  carrierStatus: string | null
+}
+
+export type SaleListItem = Pick<Sale, 'id' | 'saleNumber' | 'subtotal' | 'total' | 'paymentMethod' | 'cashAmount' | 'qrAmount' | 'needsReview' | 'createdAt' | 'manualDiscountKind' | 'prRecipient'> & { delivery?: Pick<SaleDelivery, 'status'> | null }
 
 export type ReceiptItem = {
   name: string
@@ -108,6 +122,7 @@ export type Receipt = {
   qrAmount?: string
   customer?: { name: string; phone: string | null } | null
   storeInfo: { name: string; address: string; phone?: string; pan?: string }
+  delivery?: SaleDelivery | null
   footerNote?: string | null
 }
 

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { ArrowLeft, Printer } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '../lib/api'
+import { areaLabel } from '../lib/delivery'
 import type { Receipt } from '../types/pos'
 
 type PaperWidth = '80' | '58'
@@ -85,7 +86,7 @@ export function ReceiptPage() {
           <p>{data.storeInfo.address}</p>
           {data.storeInfo.phone && <p>Tel: {data.storeInfo.phone}</p>}
           {data.storeInfo.pan && <p>PAN: {data.storeInfo.pan}</p>}
-          <strong>SALES RECEIPT</strong>
+          <strong>{data.delivery ? 'PR PARCEL · PACKING SLIP' : 'SALES RECEIPT'}</strong>
         </header>
 
         <dl className="thermal-meta">
@@ -94,6 +95,15 @@ export function ReceiptPage() {
           <div><dt>Cashier</dt><dd>{data.cashierName}</dd></div>
           {data.customer && <div><dt>Customer</dt><dd>{data.customer.name}{data.customer.phone ? ` (${data.customer.phone})` : ''}</dd></div>}
         </dl>
+
+        {data.delivery && <address className="thermal-deliver">
+          <strong>DELIVER TO</strong>
+          <b>{data.delivery.name}</b>
+          <b>{data.delivery.phone}</b>
+          <span>{data.delivery.address}</span>
+          <span>{areaLabel(data.delivery.branch)} ({data.delivery.deliveryType === 'Door2Branch' ? 'pick up at branch' : 'home delivery'})</span>
+          <span>Parcel {data.delivery.orderNumber}</span>
+        </address>}
 
         <table className="thermal-items">
           <thead><tr><th>Item</th><th>Qty</th><th>Amount</th></tr></thead>

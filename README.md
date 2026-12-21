@@ -40,7 +40,7 @@ Deployed on Vercel; `vercel.json` rewrites every path to `index.html`.
 | Path | Page |
 |---|---|
 | `/login` | staff sign in |
-| `/sale` | new sale: search by name or SKU, pick the member, membership discount (can be withheld with a reason), pay by cash, QR or split. Sale prices from Admin > Offers apply by themselves |
+| `/sale` | new sale: search by name or SKU, pick the member, membership discount (can be withheld with a reason), pay by cash, QR or split. A PR giveaway can be handed over or sent by courier. Sale prices from Admin > Offers apply by themselves |
 | `/success` | sale completed |
 | `/receipt/:saleId` | 80 mm or 58 mm thermal receipt, opens the print dialog |
 | `/history`, `/history/:saleId` | this cashier's sales |
