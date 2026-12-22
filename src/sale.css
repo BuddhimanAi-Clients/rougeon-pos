@@ -29,7 +29,7 @@
 .till-pane>header{flex:none;height:56px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
 .till-pane>header div{display:flex;align-items:center;gap:9px;font:800 19px 'Barlow Condensed',sans-serif;text-transform:uppercase}
 .till-pane>header strong{font:800 22px 'Barlow Condensed',sans-serif}
-.customer-picker{flex:none;padding:14px 18px;border-bottom:1px solid var(--line);display:grid;gap:8px}
+.customer-picker{scroll-margin-top:72px;flex:none;padding:14px 18px;border-bottom:1px solid var(--line);display:grid;gap:8px}
 .customer-picker>header{display:flex;align-items:center;justify-content:space-between}
 .customer-picker>header span,.payment-methods p{margin:0;font-size:11px;font-weight:800;letter-spacing:.8px;text-transform:uppercase}
 .customer-picker>header button,.customer-picker>p button{min-height:32px;padding:6px 10px;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--ink);background:#fff;font-size:11px;font-weight:800;letter-spacing:.7px;text-transform:uppercase}
@@ -82,6 +82,7 @@
 .till-total span:last-of-type{align-self:stretch;display:flex;align-items:center;color:var(--ink);font-size:12.5px;font-weight:800}
 .till-total strong:last-of-type{font:800 30px 'Barlow Condensed',sans-serif}
 .complete-sale-button{width:100%;min-height:52px;padding:0 16px;display:flex;align-items:center;justify-content:space-between;border:1px solid var(--lime);background:var(--lime);font-size:13px;font-weight:800;letter-spacing:.7px;text-transform:uppercase}
+.complete-sale-button.ask{border-color:var(--ink);background:var(--ink);color:#fff}
 .complete-sale-button:disabled{border-color:var(--line);background:#e6e6e2;color:var(--muted);cursor:not-allowed}
 .complete-sale-button span{font-size:20px}
 .till-bottom>small{color:var(--muted);font-size:11px;line-height:1.4}

@@ -82,6 +82,9 @@ export function NewSalePage() {
     observer.observe(tillPane.current)
     return () => observer.disconnect()
   }, [])
+  const customerInput = useRef<HTMLInputElement>(null)
+  const payButton = useRef<HTMLButtonElement>(null)
+  const returnToPay = useRef(false)
   const [qrOpen, setQrOpen] = useState(false)
   const [picking, setPicking] = useState<{ product: CatalogProduct; variant: CatalogVariant } | null>(null)
   // The last attempt got no answer, so the server may already have this sale. Holds its newest sale from before that.
@@ -318,6 +321,18 @@ export function NewSalePage() {
   const prOffline = isPr && offlineSale
   const needsCustomer = !customer && !isPr && !walkIn
   const cannotPay = !lines.length || (checkingMember && !confirming) || needsCustomer || complete.isPending || tooLarge || prOffline
+  // On a phone the customer box is off screen above the items: the button goes there, and back once one is chosen.
+  const askCustomer = needsCustomer && lines.length > 0
+  function goToCustomer() {
+    returnToPay.current = true
+    customerInput.current?.focus({ preventScroll: true })
+    customerInput.current?.closest('.customer-picker')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+  useEffect(() => {
+    if (!chosenCustomer || !returnToPay.current) return
+    returnToPay.current = false
+    payButton.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  }, [chosenCustomer])
   function confirmSale() {
     if (reasonMissing) toast.error('Enter a reason for removing the member discount')
     else if (isSplit && !isPr && !splitValid) toast.error('Enter how much is paid by QR and how much in cash')
@@ -388,7 +403,7 @@ export function NewSalePage() {
               <small>This sale will be logged under your name with this reason.</small>
             </>}
           </div>}
-        </> : <><input value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" aria-label="Search customers" />
+        </> : <><input ref={customerInput} value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" aria-label="Search customers" />
           {customerMatches.map(result => <button type="button" className="customer-match" key={result.id} onClick={() => { selectCustomer(result); setCustomerSearch('') }}><strong>{result.fullName}</strong><span>{result.normalizedPhone?.replace('+977', '')}{Number(result.discountPercent ?? 0) > 0 ? ` · ${Number(result.discountPercent)}% off` : ''}</span></button>)}
           {customerTerm.length >= 3 && !customerMatches.length && !customers.isFetching && <button type="button" className="customer-match none" onClick={() => setNewCustomer(true)}><strong>No match</strong><span>Add as a new customer</span></button>}</>}
       </div>
@@ -410,7 +425,7 @@ export function NewSalePage() {
         {usesQr && <button type="button" className="qr-card" onClick={() => setQrOpen(true)}>{paymentQr.data ? <QrImage query={paymentQr} /> : <QrCode />}<span><strong>Show QR to customer</strong><small>{[paymentQr.data?.providerName, paymentQr.data?.accountName].filter(Boolean).join(' · ') || 'Tap to open full screen'}</small></span><b>{money.format(isSplit ? splitQr : estimatedTotal)}</b></button>}</>}
         <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}{manual && manualAmount > 0 && <><span>{isPr ? 'PR giveaway · 100%' : manual.mode === 'percent' ? `Discount · ${manual.value}%` : 'Discount'}</span><strong>−{money.format(manualAmount)}</strong></>}<span>{isPr ? 'To pay' : 'Estimated total'}</span><strong>{money.format(estimatedTotal)}</strong></div>
         {unsure && <div className="offline-strip warn"><WifiOff /><span>The last try got no answer. The app checks whether it was saved before sending it again.</span></div>}
-        <button type="button" className={`complete-sale-button ${isPr ? 'pr' : ''}`} disabled={cannotPay} onClick={confirmSale}>{complete.isPending ? 'Saving…' : checkingMember && lines.length ? 'Checking member…' : prOffline ? 'PR needs the internet' : needsCustomer && lines.length ? 'Select a customer' : tooLarge ? 'Discount is too large' : parcel ? 'Create PR parcel' : isPr ? 'Record PR giveaway' : offlineSale ? 'Save offline sale' : 'Complete sale'}<span>→</span></button>
+        <button ref={payButton} type="button" className={`complete-sale-button ${isPr ? 'pr' : ''} ${askCustomer ? 'ask' : ''}`} disabled={cannotPay && !askCustomer} onClick={askCustomer ? goToCustomer : confirmSale}>{complete.isPending ? 'Saving…' : checkingMember && lines.length ? 'Checking member…' : prOffline ? 'PR needs the internet' : needsCustomer && lines.length ? 'Select a customer' : tooLarge ? 'Discount is too large' : parcel ? 'Create PR parcel' : isPr ? 'Record PR giveaway' : offlineSale ? 'Save offline sale' : 'Complete sale'}<span>{askCustomer ? '↑' : '→'}</span></button>
         <small>{offlineSale ? 'Prices are the ones last saved on this device.' : 'Member discounts are checked again by the server at payment.'}</small>
       </div>
     </aside></main>
