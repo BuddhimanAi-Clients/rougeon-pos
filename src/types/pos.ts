@@ -73,6 +73,14 @@ export type Sale = {
   qrAmount?: string
   needsReview: boolean
   createdAt: string
+  /** Empty when the customer gave no details; a name or number may be noted instead. */
+  customerProfileId?: string | null
+  customerProfile?: { id?: string; fullName: string; normalizedPhone?: string | null } | null
+  walkInName?: string | null
+  walkInPhone?: string | null
+  /** Set when an admin entered the sale after the day it happened. */
+  recordedAt?: string | null
+  recordedByName?: string | null
   items: SaleItem[]
   /** A PR giveaway sent by courier; empty when it was handed over. */
   delivery?: SaleDelivery | null
@@ -90,7 +98,7 @@ export type SaleDelivery = {
   carrierStatus: string | null
 }
 
-export type SaleListItem = Pick<Sale, 'id' | 'saleNumber' | 'subtotal' | 'total' | 'paymentMethod' | 'cashAmount' | 'qrAmount' | 'needsReview' | 'createdAt' | 'manualDiscountKind' | 'prRecipient'> & { delivery?: Pick<SaleDelivery, 'status'> | null }
+export type SaleListItem = Pick<Sale, 'id' | 'saleNumber' | 'subtotal' | 'total' | 'paymentMethod' | 'cashAmount' | 'qrAmount' | 'needsReview' | 'createdAt' | 'manualDiscountKind' | 'prRecipient' | 'customerProfileId' | 'customerProfile' | 'walkInName' | 'recordedAt'> & { cashierName?: string } & { delivery?: Pick<SaleDelivery, 'status'> | null }
 
 export type ReceiptItem = {
   name: string
@@ -174,6 +182,8 @@ export type QueuedSale = {
   previewTotal: string
   split?: { cashAmount: string; qrAmount: string }
   customer?: { id: string; name: string }
+  walkInName?: string
+  walkInPhone?: string
   discountWaiverReason?: string
   /** Who made the sale. The server files a synced sale under whoever sends it, so only this person's sign-in may. */
   staffId?: string

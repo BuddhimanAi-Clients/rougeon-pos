@@ -1,7 +1,7 @@
 import { Img } from '../components/Img'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Check, Gift, Percent, Split, Truck, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
+import { Banknote, Check, Gift, Percent, Split, Truck, Minus, PackageSearch, Plus, UserRoundX, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AddItemSheet } from '../components/AddItemSheet'
@@ -15,7 +15,7 @@ import { queueSale } from '../lib/offline-db'
 import { checkConnection, usePwa } from '../lib/pwa'
 import { findRecordedSale, newestSaleTime, QUEUE_KEY, useSaleQueue } from '../lib/sale-queue'
 import type { CatalogProduct, CatalogVariant, CustomerInput, PaymentMethod, PosCustomer as Customer, QueuedSale, Sale, SaleItemInput } from '../types/pos'
-import { Select } from '../components/Select'
+import { CustomerForm } from '../components/CustomerForm'
 import { PrDeliveryFields } from '../components/PrDeliveryFields'
 import { areaLabel } from '../lib/delivery'
 import { deliveryProblem, EMPTY_DELIVERY, usePrReceivers, type PrDelivery } from '../lib/pr-delivery'
@@ -103,6 +103,11 @@ export function NewSalePage() {
   // Until the server is updated it would drop the customer of an offline sale, so those are sold without one.
   const offlineCustomers = useQuery(serverQuery).data?.offlineCustomers === true
   const walkIn = offlineSale && !offlineCustomers
+  // The customer is in a hurry or prefers not to say: sold without a profile, which an admin can add later.
+  const canSkip = useQuery(serverQuery).data?.walkInSales === true
+  const [skipped, setSkipped] = useState(false)
+  const [walkInName, setWalkInName] = useState('')
+  const [walkInPhone, setWalkInPhone] = useState('')
   const [customerSearch, setCustomerSearch] = useState('')
   const [chosenCustomer, setCustomer] = useState<Customer | null>(null)
   // A saved customer can be minutes old and their tier may have changed since: ask before showing them a total.
@@ -122,7 +127,6 @@ export function NewSalePage() {
   // records who did it and why. It can never be used to add a discount.
   const [applyDiscount, setApplyDiscount] = useState(true)
   const [waiverReason, setWaiverReason] = useState('')
-  const [dobCalendar, setDobCalendar] = useState<'AD' | 'BS'>('AD')
   const [chosenManual, setManual] = useState<ManualDiscount | null>(null)
   // The server only takes till discounts live.
   const manual = offlineSale && chosenManual?.kind === 'discount' ? null : chosenManual
@@ -139,8 +143,15 @@ export function NewSalePage() {
     return () => window.removeEventListener('keydown', onKey)
   }, [])
 
+  function skipCustomer(skip: boolean) {
+    setSkipped(skip)
+    setWalkInName('')
+    setWalkInPhone('')
+    setCustomerSearch('')
+  }
   function selectCustomer(next: Customer | null) {
     setCustomer(next)
+    skipCustomer(false)
     setApplyDiscount(true)
     setWaiverReason('')
   }
@@ -232,6 +243,9 @@ export function NewSalePage() {
   }
 
   const items = lines.map(line => ({ variantId: line.variant.id, qty: line.qty }))
+  const unknown = skipped && !customer && !isPr && !walkIn
+  const phoneWrong = unknown && walkInPhone.trim() !== '' && !nepalPhone(walkInPhone)
+  const walkInDetails = unknown ? { ...(walkInName.trim() ? { walkInName: walkInName.trim() } : {}), ...(walkInPhone.trim() ? { walkInPhone: walkInPhone.trim() } : {}) } : {}
   const split = isSplit && !isPr ? { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } : undefined
 
   /** Kept on this device and sent by itself when the server answers again. */
@@ -242,7 +256,7 @@ export function NewSalePage() {
       items,
       paymentMethod,
       ...(split ? { split } : {}),
-      ...(customer ? { customer: { id: customer.id, name: customer.fullName } } : {}),
+      ...(customer ? { customer: { id: customer.id, name: customer.fullName } } : walkInDetails),
       ...(discountWithheld ? { discountWaiverReason: waiverReason.trim() } : {}),
       ...(staff ? { staffId: staff.id, staffName: staff.name } : {}),
       ...(unsure ? { maybeSavedAfter: unsure.after } : {}),
@@ -254,7 +268,7 @@ export function NewSalePage() {
   }
 
   async function saveLive(): Promise<Sale> {
-    if (!customer && !isPr) throw new Error('Select a customer before completing this sale.')
+    if (!customer && !isPr && !unknown) throw new Error('Select a customer before completing this sale.')
     if (unsure) {
       const recorded = await findRecordedSale(unsure.after, unsure.items)
       setUnsure(null)
@@ -271,7 +285,7 @@ export function NewSalePage() {
         method: 'POST',
         signal: AbortSignal.timeout(30_000),
         body: JSON.stringify({
-          ...(customerProfileId ? { customerProfileId } : {}),
+          ...(customerProfileId ? { customerProfileId } : unknown ? { walkIn: true, ...walkInDetails } : {}),
           paymentMethod: isPr ? 'cash' : paymentMethod,
           ...(manual ? { manualDiscount: manual.kind === 'pr'
             ? { kind: 'pr', recipient: manual.recipient, reason: manual.reason, ...(manual.delivery ? { delivery: manual.delivery } : {}) }
@@ -327,7 +341,7 @@ export function NewSalePage() {
     onError: (error: Error) => toast.error(error.message),
   })
   const prOffline = isPr && offlineSale
-  const needsCustomer = !customer && !isPr && !walkIn
+  const needsCustomer = !customer && !isPr && !walkIn && !unknown
   const cannotPay = !lines.length || (checkingMember && !confirming) || needsCustomer || complete.isPending || tooLarge || prOffline
   // On a phone the customer box is off screen above the items: the button goes there, and back once one is chosen.
   const askCustomer = needsCustomer && lines.length > 0
@@ -342,7 +356,8 @@ export function NewSalePage() {
     payButton.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }, [chosenCustomer])
   function confirmSale() {
-    if (reasonMissing) toast.error('Enter a reason for removing the member discount')
+    if (phoneWrong) toast.error('Check the phone number (10 digits starting with 9), or leave it empty')
+    else if (reasonMissing) toast.error('Enter a reason for removing the member discount')
     else if (isSplit && !isPr && !splitValid) toast.error('Enter how much is paid by QR and how much in cash')
     else setConfirming(offline ? 'offline' : 'live')
   }
@@ -352,23 +367,7 @@ export function NewSalePage() {
       <button className="sale-confirm-close" aria-label="Close" onClick={() => setNewCustomer(false)}><X /></button>
       <p>CREATE CUSTOMER</p><h2>NEW PROFILE</h2>
       {offline && <small className="offline-hint"><WifiOff />Saved on this device now, and registered when the internet is back.</small>}
-      <form onSubmit={event => {
-        event.preventDefault()
-        const form = new FormData(event.currentTarget)
-        const date = String(form.get('dob')).split('-').map(Number)
-        const text = (name: string) => String(form.get(name) ?? '').trim()
-        if (date[1]! > 12 || date[2]! > 32) { toast.error('Check the date of birth'); return }
-        create.mutate({ fullName: text('fullName'), phone: text('phone'), email: text('email'), dobCalendar, dob: { year: date[0]!, month: date[1]!, day: date[2]! } })
-      }}>
-        <label>Full name<input name="fullName" required /></label>
-        <label>Phone<input name="phone" type="tel" inputMode="tel" autoComplete="off" placeholder="98XXXXXXXX" required /></label>
-        <label>Email<input name="email" type="email" inputMode="email" autoComplete="off" required /></label>
-        <label>Birthday calendar<Select value={dobCalendar} onChange={event => setDobCalendar(event.target.value as 'AD' | 'BS')}><option value="AD">AD (English)</option><option value="BS">BS (Nepali)</option></Select></label>
-        {dobCalendar === 'AD'
-          ? <label>Date of birth<input key="ad" name="dob" type="date" max={new Date().toISOString().slice(0, 10)} required /></label>
-          : <label>Date of birth (BS, YYYY-MM-DD)<input key="bs" name="dob" pattern="\d{4}-\d{1,2}-\d{1,2}" placeholder="2057-05-15" required /></label>}
-        <button className="admin-primary" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Create & select'}</button>
-      </form>
+      <CustomerForm pending={create.isPending} submitLabel="Create & select" onSubmit={input => create.mutate(input)} />
     </section></div>}
     <main className="sale-page"><section className="catalog-pane">
       <header className="admin-page-head"><div><p>COUNTER</p><h1>NEW SALE</h1></div><span className="catalog-count">{shown.length} products</span></header>
@@ -411,9 +410,16 @@ export function NewSalePage() {
               <small>This sale will be logged under your name with this reason.</small>
             </>}
           </div>}
-        </> : <><input ref={customerInput} value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" aria-label="Search customers" />
+        </> : unknown ? <div className="unknown-customer">
+          <p><UserRoundX /><span><strong>Unknown customer</strong><small>No details needed. An admin can add them later.</small></span><button type="button" onClick={() => skipCustomer(false)}>Change</button></p>
+          <div>
+            <input value={walkInName} maxLength={120} autoComplete="off" onChange={event => setWalkInName(event.target.value)} placeholder="Name (optional)" aria-label="Name, optional" />
+            <input value={walkInPhone} maxLength={32} type="tel" inputMode="tel" autoComplete="off" aria-invalid={phoneWrong} onChange={event => setWalkInPhone(event.target.value)} placeholder="Phone (optional)" aria-label="Phone, optional" />
+          </div>
+        </div> : <><input ref={customerInput} value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" aria-label="Search customers" />
           {customerMatches.map(result => <button type="button" className="customer-match" key={result.id} onClick={() => { selectCustomer(result); setCustomerSearch('') }}><strong>{result.fullName}</strong><span>{result.normalizedPhone?.replace('+977', '')}{Number(result.discountPercent ?? 0) > 0 ? ` · ${Number(result.discountPercent)}% off` : ''}</span></button>)}
-          {customerTerm.length >= 3 && !customerMatches.length && !customers.isFetching && <button type="button" className="customer-match none" onClick={() => setNewCustomer(true)}><strong>No match</strong><span>Add as a new customer</span></button>}</>}
+          {customerTerm.length >= 3 && !customerMatches.length && !customers.isFetching && <button type="button" className="customer-match none" onClick={() => setNewCustomer(true)}><strong>No match</strong><span>Add as a new customer</span></button>}
+          {canSkip && !isPr && <button type="button" className="customer-skip" onClick={() => skipCustomer(true)}><UserRoundX /><span><strong>Customer in a hurry?</strong>Continue without details</span></button>}</>}
       </div>
       <div className="ticket-lines">{lines.length ? lines.map(line => <article key={line.variant.id}>
         <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}{line.product.sale && line.variant.originalPrice && <em className="sale-line-tag">{line.product.sale.name} −{line.product.sale.percent}%</em>}</div>
@@ -434,12 +440,13 @@ export function NewSalePage() {
         <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}{manual && manualAmount > 0 && <><span>{isPr ? 'PR giveaway · 100%' : manual.mode === 'percent' ? `Discount · ${manual.value}%` : 'Discount'}</span><strong>−{money.format(manualAmount)}</strong></>}<span>{isPr ? 'To pay' : 'Estimated total'}</span><strong>{money.format(estimatedTotal)}</strong></div>
         {unsure && <div className="offline-strip warn"><WifiOff /><span>The last try got no answer. The app checks whether it was saved before sending it again.</span></div>}
         <button ref={payButton} type="button" className={`complete-sale-button ${isPr ? 'pr' : ''} ${askCustomer ? 'ask' : ''}`} disabled={cannotPay && !askCustomer} onClick={askCustomer ? goToCustomer : confirmSale}>{complete.isPending ? 'Saving…' : checkingMember && lines.length ? 'Checking member…' : prOffline ? 'PR needs the internet' : needsCustomer && lines.length ? 'Select a customer' : tooLarge ? 'Discount is too large' : parcel ? 'Create PR parcel' : isPr ? 'Record PR giveaway' : offlineSale ? 'Save offline sale' : 'Complete sale'}<span>{askCustomer ? '↑' : '→'}</span></button>
+        {askCustomer && canSkip && <button type="button" className="skip-at-pay" onClick={() => skipCustomer(true)}><UserRoundX />Sell without customer details</button>}
         <small>{offlineSale ? 'Prices are the ones last saved on this device.' : 'Member discounts are checked again by the server at payment.'}</small>
       </div>
     </aside></main>
     {/* On phones and small tablets the ticket sits below the catalogue; this bar jumps to it. */}
     {!ticketSeen && <button type="button" className={`ticket-jump ${itemCount ? 'has-items' : ''}`} onClick={() => tillPane.current?.scrollIntoView({ behavior: 'smooth' })}>
-      <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{isPr ? ` · PR for ${manual.recipient}` : customer ? ` · ${customer.fullName}` : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
+      <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{isPr ? ` · PR for ${manual.recipient}` : customer ? ` · ${customer.fullName}` : unknown ? ' · unknown customer' : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
     </button>}
     {picking && <AddItemSheet key={picking.variant.id} product={picking.product} variants={[...picking.product.variants].sort((a, b) => a.color.localeCompare(b.color) || sizeRank(a.size) - sizeRank(b.size))} picked={picking.variant} inTicket={inTicket} onClose={() => setPicking(null)} onAdd={(variant, qty) => { if (add(picking.product, variant, qty)) toast.success(`Added ${qty} × ${picking.product.name} · ${variant.size}`, { duration: 1800 }); setPicking(null) }} />}
     {qrOpen && !confirming && <PayQr query={paymentQr} amount={isSplit ? splitQr : estimatedTotal} note={isSplit ? `QR part of ${money.format(estimatedTotal)}` : undefined} onClose={() => setQrOpen(false)} />}
@@ -465,7 +472,7 @@ export function NewSalePage() {
         <p>{offlineSale ? 'OFFLINE SALE' : 'CONFIRM SALE'}</p>
         <h2>Collect {money.format(estimatedTotal)} in cash</h2>
         <ul className="confirm-items">{lines.map(line => <li key={line.variant.id}><span>{line.qty} × {line.product.name} · {line.variant.size} / {line.variant.color}</span><b>{money.format(Number(line.variant.price) * line.qty)}</b></li>)}</ul>
-        <span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{customer ? ` · ${customer.fullName}` : ''}{discountAmount > 0 ? ` · member ${discountPercent}% off` : ''}{discountWithheld ? ' · member discount removed' : ''}{manual?.kind === 'discount' ? ` · ${manual.mode === 'percent' ? `${manual.value}%` : money.format(manual.value)} off` : ''}</span>
+        <span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{customer ? ` · ${customer.fullName}` : unknown ? ` · ${walkInName.trim() || 'Unknown customer'}` : ''}{discountAmount > 0 ? ` · member ${discountPercent}% off` : ''}{discountWithheld ? ' · member discount removed' : ''}{manual?.kind === 'discount' ? ` · ${manual.mode === 'percent' ? `${manual.value}%` : money.format(manual.value)} off` : ''}</span>
         {offlineSale && <small className="offline-hint"><WifiOff />Saved on this device now, and sent when the internet is back.</small>}
         <footer>
           <button className="admin-secondary" disabled={complete.isPending} onClick={() => setConfirming(null)}>Review ticket</button>

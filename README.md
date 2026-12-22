@@ -43,7 +43,7 @@ Deployed on Vercel; `vercel.json` rewrites every path to `index.html`.
 | `/sale` | new sale: search by name or SKU, pick the member, membership discount (can be withheld with a reason), pay by cash, QR or split. Tapping a size opens a confirm step; scanning an exact SKU adds it directly. The payment QR opens full screen for the customer to scan. A PR giveaway can be handed over or sent by courier. Sale prices from Admin > Offers apply by themselves |
 | `/success` | sale completed |
 | `/receipt/:saleId` | 80 mm or 58 mm thermal receipt, opens the print dialog |
-| `/history`, `/history/:saleId` | this cashier's sales |
+| `/history`, `/history/:saleId` | this cashier's sales; `?customer=unknown` lists those without customer details, which an admin can add |
 | `/dashboard` | store sales totals and low stock |
 | `/customers` | find and register members |
 | `/birthdays` | today's and upcoming member birthdays |

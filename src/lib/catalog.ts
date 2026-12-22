@@ -90,7 +90,10 @@ export const customersQuery = queryOptions({
 /** An older server drops the customer from an offline sale, so the till asks before it attaches one. */
 export const serverQuery = queryOptions({
   queryKey: ['pos-server'],
-  queryFn: () => liveOrSaved(SERVER, async () => ({ offlineCustomers: (await apiRequest<{ offlineCustomers?: boolean }>('/api/v1/pos', live())).offlineCustomers === true })),
+  queryFn: () => liveOrSaved(SERVER, async () => {
+    const server = await apiRequest<{ offlineCustomers?: boolean; walkInSales?: boolean }>('/api/v1/pos', live())
+    return { offlineCustomers: server.offlineCustomers === true, walkInSales: server.walkInSales === true }
+  }),
   retry: false,
   gcTime: Infinity,
   staleTime: 60_000,

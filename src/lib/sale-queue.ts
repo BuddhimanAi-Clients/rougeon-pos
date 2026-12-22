@@ -41,10 +41,10 @@ const send = async (sales: QueuedSale[]) => {
   const { data } = await apiRequest<{ data: { results: SyncResult[] } }>('/api/v1/pos/sync', {
     method: 'POST',
     signal: AbortSignal.timeout(60_000),
-    body: JSON.stringify({ sales: sales.map(({ clientSaleId, occurredAt, items, paymentMethod, split, customer, discountWaiverReason }) => ({
+    body: JSON.stringify({ sales: sales.map(({ clientSaleId, occurredAt, items, paymentMethod, split, customer, walkInName, walkInPhone, discountWaiverReason }) => ({
       clientSaleId, occurredAt, items, paymentMethod,
       ...(split ? { split } : {}),
-      ...(customer ? { customerProfileId: customer.id } : {}),
+      ...(customer ? { customerProfileId: customer.id } : { ...(walkInName ? { walkInName } : {}), ...(walkInPhone ? { walkInPhone } : {}) }),
       ...(discountWaiverReason ? { applyMembershipDiscount: false, discountWaiverReason } : {}),
     })) }),
   })
