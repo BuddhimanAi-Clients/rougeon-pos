@@ -3,6 +3,7 @@ import { ArrowRight, ScanLine } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { parcelStatus } from '../lib/pr-delivery'
 import { apiRequest } from '../lib/api'
+import { LIVE } from '../lib/live'
 import type { SaleListItem } from '../types/pos'
 
 type SalesResponse = { data: SaleListItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }
@@ -11,7 +12,7 @@ const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR
 export function HistoryPage() {
   const [params, setParams] = useSearchParams()
   const page = Number(params.get('page') ?? 1)
-  const sales = useQuery({ queryKey: ['pos-sales', page], queryFn: () => apiRequest<SalesResponse>(`/api/v1/pos/sales?page=${page}&limit=20`) })
+  const sales = useQuery({ queryKey: ['pos-sales', page], queryFn: () => apiRequest<SalesResponse>(`/api/v1/pos/sales?page=${page}&limit=20`), ...LIVE })
   return <main className="admin-page"><header className="admin-page-head"><div><p>TRANSACTION LOG</p><h1>SALES HISTORY</h1><span>Sales recorded under your name, newest first.</span></div></header>
     {sales.isPending ? <div className="admin-loading">Loading transactions…</div> : sales.data?.data.length ? <>
       <div className="admin-data-table pos-history-table"><div className="admin-table-head"><span>Sale</span><span>Payment</span><span>Total</span><span>Review</span><span /></div>

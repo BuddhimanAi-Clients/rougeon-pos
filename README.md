@@ -92,6 +92,7 @@ The built app installs as its own app (Chrome/Edge "Install", iOS/Android "Add t
 `pwa.vite.ts` writes `dist/sw.js` on `pnpm build` from `pwa/sw.template.js`; there is no service worker in `pnpm dev`.
 
 - The app (scripts, styles, everything in `public/` up to 1 MB) is saved on install, so it opens with no connection.
+- Sales numbers and sales/order lists refresh every 10 seconds and whenever the app is opened (`src/lib/live.ts`).
 - API reads are network-first and saved; offline, the saved copy is shown with a banner
   ("Offline", with how old it is, or that the screen was never opened on this device).
 - Offline, `apiRequest` refuses POST/PATCH/PUT/DELETE; only sales and new customers are queued (see Selling offline).

@@ -18,6 +18,7 @@ let onReconnect: () => void = () => undefined
 const PROBE_URL = `${(import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/v1/health`
 const PROBE_TIMEOUTS_MS = [4_000, 7_000]
 const OFFLINE_CHECK_MS = 10_000
+const RELOAD_GAP_MS = 30_000
 
 function set(next: Partial<PwaState>) {
   const merged = { ...state, ...next }
@@ -36,7 +37,7 @@ export const isReadOnly = () => state.offline
 function reached() {
   const back = state.offline
   set({ offline: false, savedAt: null, missing: false })
-  if (back) onReconnect()
+  if (back) { reloadedAt = Date.now(); onReconnect() }
 }
 
 async function serverAnswers() {
@@ -51,6 +52,7 @@ async function serverAnswers() {
   return false
 }
 
+let reloadedAt = 0
 let checking: Promise<boolean> | null = null
 /** Asks the server itself, twice before giving up. Resolves to whether it answered. */
 export function checkConnection(): Promise<boolean> {
@@ -66,7 +68,12 @@ export function checkConnection(): Promise<boolean> {
 export function noteResponse(savedAt: string | null, status = 200) {
   if (!savedAt) { if (status < 500) reached(); return }
   set(savedAt === 'none' ? { missing: true } : { savedAt })
-  void checkConnection()
+  void checkConnection().then((online) => {
+    // The server is there, that one answer was just slow: replace the older data on screen, but not over and over.
+    if (!online || Date.now() - reloadedAt < RELOAD_GAP_MS) return
+    reloadedAt = Date.now()
+    onReconnect()
+  })
 }
 
 /** A new screen: forget that the last one had nothing saved. */
