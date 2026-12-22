@@ -14,7 +14,7 @@ export function PosCustomersPage() {
     <div className="admin-toolbar"><form onSubmit={(event) => event.preventDefault()}><Search /><input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Search name, phone, or email" aria-label="Search customers" /><button>Search</button></form></div>
     <section className="admin-data-table pos-customer-table"><div className="admin-table-head"><span>Customer</span><span>Membership</span><span>Year spend</span></div>
       {customers.isPending ? <div className="admin-loading">Loading customer profiles…</div>
-        : customers.data?.data.length ? customers.data.data.map((customer) => <article key={customer.id}><span><strong>{customer.fullName}</strong><small>{customer.normalizedPhone} · {customer.normalizedEmail}</small></span><span>{customer.tierName ? <em className="admin-status active">{customer.tierName} · {customer.discountPercent}%</em> : <em className="admin-status neutral">Not activated</em>}</span><strong>{money.format(Number(customer.eligibleNetSpend))}</strong></article>)
+        : customers.data?.data.length ? customers.data.data.map((customer) => <article key={customer.id}><span><strong>{customer.fullName}</strong><small>{customer.normalizedPhone} · {customer.normalizedEmail}</small></span><span>{customer.tierName ? <em className="admin-status active">{customer.tierName} · {customer.discountPercent}%</em> : <em className="admin-status neutral">Not activated</em>}</span><strong data-label="Spent this year">{money.format(Number(customer.eligibleNetSpend))}</strong></article>)
         : <div className="admin-empty compact"><Users /><h2>No customers found</h2><p>Try a broader search.</p></div>}
     </section>
   </main>

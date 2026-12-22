@@ -274,15 +274,16 @@
 .sale-confirm>.sale-split dd{margin:0;font:800 22px 'Barlow Condensed',sans-serif;text-align:right}
 
 /* New sale: one card per product with its sizes as one-tap buttons. */
-.product-pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px;padding-bottom:24px}
+.product-pick-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(262px,1fr));gap:10px;padding-bottom:24px}
 .product-pick{min-width:0;display:grid;grid-template-columns:96px minmax(0,1fr);border:1px solid var(--line);background:#fff;transition:border-color .15s}
 .product-pick:hover{border-color:var(--ink)}
 .product-pick.is-out{opacity:.55}
-.product-pick__thumb{position:relative;background:#e5e6e2;display:grid;place-items:center;overflow:hidden;min-height:128px}
+.product-pick__thumb{position:relative;background:#e5e6e2;display:grid;place-items:center;overflow:hidden;min-height:142px}
 /* Same size on every card, however tall the card is. Photos are 4:5 with clear space around the clothing, so 120% wide trims only that space. */
 .product-pick__thumb img{position:absolute;top:-8px;left:-10%;width:120%;max-width:none;height:auto;aspect-ratio:4/5;object-fit:contain}
 .product-pick__thumb>span{font:800 48px 'Barlow Condensed',sans-serif;color:rgba(0,0,0,.1)}
-.product-pick__thumb em{position:absolute;left:6px;bottom:6px;padding:3px 6px;background:var(--lime);font-size:9px;font-style:normal;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
+/* The stock strip sits below the clothing, never on it: the card is always tall enough for both. */
+.product-pick__thumb em{position:absolute;left:0;right:0;bottom:0;padding:4px 2px;text-align:center;background:var(--lime);font-size:10.5px;line-height:1.2;font-style:normal;font-weight:800;letter-spacing:.04em;text-transform:uppercase}
 .product-pick__thumb em.low{background:#ffd166}
 .product-pick__thumb em.out{background:#ff8f82}
 .product-pick__body{min-width:0;padding:10px 10px 12px;display:grid;align-content:start;gap:6px}
@@ -293,7 +294,7 @@
 .product-pick__row>div{display:flex;flex-wrap:wrap;gap:5px}
 .product-pick__row button{min-width:44px;min-height:44px;padding:4px 6px;display:grid;place-items:center;gap:0;border:1px solid var(--line);background:#fff;cursor:pointer;line-height:1.05;transition:background .12s,border-color .12s}
 .product-pick__row button b{font-size:13px}
-.product-pick__row button small{font-size:9px;color:var(--muted)}
+.product-pick__row button small{font-size:11px;color:var(--muted)}
 .product-pick__row button:hover:not(:disabled){border-color:var(--ink);background:var(--lime)}
 .product-pick__row button:active:not(:disabled){transform:scale(.96)}
 .product-pick__row button.in-ticket{border-color:var(--ink);box-shadow:inset 0 -3px 0 var(--ink)}
@@ -452,3 +453,12 @@
 .thermal-deliver strong{font-size:.85em}
 .thermal-deliver b{font-size:1.2em}
 @media(max-width:560px){.pr-pair,.parcel-next{grid-template-columns:1fr}.pr-ways button{grid-template-columns:1fr;gap:4px;padding:11px}.pr-ways svg{grid-row:auto}.pr-types button{flex-wrap:wrap;gap:4px 8px}.pr-types b{margin-left:0}.discount-dialog{padding:24px 18px 0}.discount-dialog form>div:last-child{padding-bottom:18px}.pr-courier{padding:12px}.pr-parcel{padding:16px}.pr-parcel li{font-size:11px}}
+
+/* Phones: one line per sale (payment, review, total on the right) and named amounts. */
+@media(max-width:760px){
+  .admin-data-table.pos-history-table>a{grid-template-columns:auto 1fr auto!important;align-items:center}
+  .pos-history-table>a>strong{order:3;font-size:15px}
+  .pos-history-table>a>em:last-of-type:not(:nth-child(2)){order:2;justify-self:start}
+  .pos-customer-table [data-label]{text-align:right}
+  .pos-customer-table [data-label]::before{content:attr(data-label);display:block;margin-bottom:2px;color:var(--muted);font-size:11px;font-weight:500}
+}

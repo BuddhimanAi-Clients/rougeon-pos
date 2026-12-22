@@ -296,3 +296,10 @@ svg{width:18px;height:18px}
 @media(max-width:760px){
   .admin-topbar>a{gap:0}
 }
+
+/* Easier to read: small text on the dark card, whole icons, bigger menu button. */
+.metric-grid article.metric-primary small{color:#b7b8be}
+.admin-data-table>*>span>strong{color:var(--ink)}
+:is(.admin-primary,.admin-secondary,.admin-danger) svg{flex:none}
+.admin-empty :is(.admin-primary,.admin-secondary) svg{width:18px;height:18px}
+@media(max-width:760px){.admin-menu{min-width:44px;min-height:44px;margin-left:-10px}}

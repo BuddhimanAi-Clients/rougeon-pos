@@ -374,7 +374,7 @@ export function NewSalePage() {
           const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
           const prices = product.variants.map(variant => Number(variant.price))
           return <article className={`product-pick ${stock <= 0 ? 'is-out' : ''}`} key={product.id}>
-            <div className="product-pick__thumb">{product.images[0] ? <Img size="small" src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock} in stock</em>{product.sale && <b className="pos-sale-tag">−{product.sale.percent}%</b>}</div>
+            <div className="product-pick__thumb">{product.images[0] ? <Img size="small" src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock <= 0 ? 'Sold out' : `${stock} in stock`}</em>{product.sale && <b className="pos-sale-tag">−{product.sale.percent}%</b>}</div>
             <div className="product-pick__body">
               <h3>{product.name}</h3>
               <strong className={product.sale ? 'on-sale' : ''}>{prices.length && Math.min(...prices) !== Math.max(...prices) ? `${money.format(Math.min(...prices))}–${money.format(Math.max(...prices))}` : money.format(prices[0] ?? 0)}{product.variants[0]?.originalPrice && Math.min(...prices) === Math.max(...prices) && <s>{money.format(Number(product.variants[0].originalPrice))}</s>}</strong>
