@@ -303,3 +303,26 @@ svg{width:18px;height:18px}
 :is(.admin-primary,.admin-secondary,.admin-danger) svg{flex:none}
 .admin-empty :is(.admin-primary,.admin-secondary) svg{width:18px;height:18px}
 @media(max-width:760px){.admin-menu{min-width:44px;min-height:44px;margin-left:-10px}}
+
+/* Left menu as icons only, on computers. Phones keep the slide-in menu. */
+.menu-size{display:none}
+@media(min-width:761px){
+  .menu-size{display:grid;place-items:center;flex:none;width:40px;height:40px;margin:0 14px 0 -10px;border:0;background:none;color:var(--ink)}
+  .menu-size:hover{background:#f2f2ef}
+  .admin-topbar>.menu-size+div{margin-right:auto}
+  .admin-shell.menu-mini{grid-template-columns:68px minmax(0,1fr)}
+  .menu-mini .admin-sidebar header{padding:0;justify-content:center}
+  .menu-mini .admin-sidebar header a{font-size:0}
+  .menu-mini .admin-sidebar header a span,.menu-mini .admin-sidebar nav a span,.menu-mini .admin-sidebar nav a svg:last-child,.menu-mini .admin-sidebar footer p{display:none}
+  .menu-mini .admin-sidebar .brand-star{width:40px;height:40px;margin:0;vertical-align:middle}
+  .menu-mini .admin-sidebar nav a{grid-template-columns:22px;justify-content:center;padding:13px 0}
+  .menu-mini .admin-sidebar footer{flex-direction:column;gap:10px;padding:14px 0}
+  .menu-mini .admin-sidebar footer button{min-width:40px;min-height:36px}
+}
+
+/* The menu scrolls by itself on short screens, so its last items and Sign out are always reachable. */
+.admin-sidebar header,.admin-sidebar footer{flex:none}
+.admin-sidebar nav{position:relative;flex:1;min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#4a4c54 transparent}
+.admin-sidebar nav a{flex:none}
+@media(min-width:761px){.menu-mini .admin-sidebar nav{scrollbar-width:none}}
+@media(max-width:760px){.admin-sidebar{height:100dvh}}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Cake, ChartNoAxesCombined, ChevronRight, Cloud, CloudOff, History, LogOut, Menu, RefreshCw, ShieldAlert, ShoppingCart, Users, X } from 'lucide-react'
+import { Cake, ChartNoAxesCombined, ChevronRight, Cloud, CloudOff, History, LogOut, Menu, PanelLeftClose, PanelLeftOpen, RefreshCw, ShieldAlert, ShoppingCart, Users, X } from 'lucide-react'
 import { Link, NavLink, Outlet, useLocation } from 'react-router-dom'
 import { toast } from 'sonner'
 import { authClient } from '../lib/auth-client'
 import { customersQuery, forgetCustomers, serverQuery, useCatalog, usePaymentQr, warmPhotos } from '../lib/catalog'
+import { useMiniMenu } from '../lib/mini-menu'
 import { useCustomerQueue } from '../lib/customers'
 import { belongsTo, describeSync, syncQueue, useSaleQueue } from '../lib/sale-queue'
 import type { UserRole } from '../types/pos'
@@ -33,6 +34,7 @@ function PosLayout({ user }: { user: { id: string; name: string; email: string }
   // Offline when the device has no connection or the server does not answer.
   const { offline } = usePwa()
   const [menu, setMenu] = useState(false)
+  const { mini, toggle: toggleMini } = useMiniMenu()
   const { pathname } = useLocation()
   const title = nav.find((item) => pathname.startsWith(item.to))?.label ?? (pathname.startsWith('/receipt') ? 'Receipt' : 'Counter')
   const waiting = useSaleQueue()
@@ -79,16 +81,17 @@ function PosLayout({ user }: { user: { id: string; name: string; email: string }
     else { await forgetCustomers().catch(() => undefined); window.location.replace('/login') }
   }
 
-  return <div className="admin-shell">
+  return <div className={`admin-shell ${mini ? 'menu-mini' : ''}`}>
     <aside className={`admin-sidebar ${menu ? 'open' : ''}`}>
       <header><Link to="/sale" onClick={() => setMenu(false)}><i className="brand-star" aria-hidden="true" />ROGUEON<span>POS</span></Link><button aria-label="Close menu" onClick={() => setMenu(false)}><X /></button></header>
-      <nav>{nav.map(({ to, label, icon: Icon }) => <NavLink to={to} key={to} onClick={() => setMenu(false)}><Icon /><span>{label}</span><ChevronRight /></NavLink>)}</nav>
+      <nav>{nav.map(({ to, label, icon: Icon }) => <NavLink to={to} key={to} aria-label={label} title={mini ? label : undefined} onClick={() => setMenu(false)}><Icon /><span>{label}</span><ChevronRight /></NavLink>)}</nav>
       <footer><div><span>{user.name?.slice(0, 1).toUpperCase()}</span><p>{user.name}<small>{user.email}</small></p></div><button aria-label="Sign out" onClick={() => { void signOut() }}><LogOut /></button></footer>
     </aside>
     {menu && <button className="admin-backdrop" aria-label="Close menu" onClick={() => setMenu(false)} />}
     <section className="admin-workspace">
       <header className="admin-topbar">
         <button className="admin-menu" aria-label="Open menu" onClick={() => setMenu(true)}><Menu /></button>
+        <button type="button" className="menu-size" aria-expanded={!mini} aria-label={mini ? 'Show the full menu' : 'Minimise the menu'} title={mini ? 'Show the full menu' : 'Minimise the menu'} onClick={toggleMini}>{mini ? <PanelLeftOpen /> : <PanelLeftClose />}</button>
         <div><span>ROGUEON / COUNTER</span><strong>{title}</strong></div>
         <Link to="/sync" className={`connection-link ${offline ? 'offline' : 'online'}`} aria-label={`${offline ? 'Offline' : 'Online'}${unsent ? `, ${unsent} waiting to send` : ''}`}>{offline ? 'Offline' : 'Online'}{unsent > 0 && <b>{unsent}</b>}{offline ? <CloudOff /> : <Cloud />}</Link>
       </header>

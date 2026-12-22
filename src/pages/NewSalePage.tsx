@@ -5,6 +5,7 @@ import { Banknote, Check, Gift, Percent, Split, Truck, Minus, PackageSearch, Plu
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
 import { AddItemSheet } from '../components/AddItemSheet'
+import { PackedCards } from '../components/PackedCards'
 import { PayQr, QrImage } from '../components/PayQr'
 import { ApiError, apiRequest } from '../lib/api'
 import { authClient } from '../lib/auth-client'
@@ -54,6 +55,13 @@ function manualOff(discount: ManualDiscount | null, afterMember: number) {
   if (discount.kind === 'pr') return afterMember
   if (discount.mode === 'percent') return round(afterMember * discount.value / 100)
   return Math.min(discount.value, afterMember)
+}
+
+// About how tall a product card is, in pixels, to keep the columns even: the photo, or its colours and rows of sizes.
+function cardHeight(product: CatalogProduct) {
+  const colours = [...new Set(product.variants.map((variant) => variant.color))]
+  const rows = colours.reduce((sum, colour) => sum + Math.ceil(product.variants.filter((variant) => variant.color === colour).length / 4), 0)
+  return Math.max(142, 58 + (product.name.length > 24 ? 16 : 0) + rows * 50 + (colours.length > 1 ? colours.length * 17 : 0))
 }
 
 const SIZE_ORDER = ['XXS', 'XS', 'S', 'M', 'L', 'XL', 'XXL', '2XL', '3XL']
@@ -369,7 +377,7 @@ export function NewSalePage() {
       {!products && catalog.isError ? <div className="admin-empty"><PackageSearch /><h2>CATALOGUE UNAVAILABLE</h2><p>Connect once so the products can be saved on this device.</p></div>
         : !products ? <div className="admin-loading">Loading products…</div>
         : !shown.length ? <div className="admin-empty"><PackageSearch /><h2>NO MATCHES</h2><p>Try another name, colour or SKU.</p></div>
-        : <div className="product-pick-grid">{shown.map(product => {
+        : <PackedCards items={shown} heightOf={cardHeight} render={product => {
           const colours = [...new Set(product.variants.map(variant => variant.color))]
           const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
           const prices = product.variants.map(variant => Number(variant.price))
@@ -389,7 +397,7 @@ export function NewSalePage() {
               </div>)}
             </div>
           </article>
-        })}</div>}
+        }} />}
     </section><aside className="till-pane" ref={tillPane}>
       <header><div><ShoppingCart /><span>CURRENT TICKET</span></div><strong>{String(itemCount).padStart(2, '0')}</strong></header>
       <div className="customer-picker">
