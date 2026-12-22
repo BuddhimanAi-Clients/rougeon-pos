@@ -55,8 +55,8 @@ export function ReceiptPage() {
     try { localStorage.setItem(PAPER_KEY, next) } catch { /* preference only */ }
   }
 
-  if (receipt.isPending) return <div className="pos-loading">Generating receipt…</div>
-  if (receipt.isError || !receipt.data) return <div className="pos-empty full"><h2>RECEIPT NOT FOUND</h2><Link to="/history">Return to history</Link></div>
+  if (receipt.isPending) return <div className="admin-loading">Generating receipt…</div>
+  if (receipt.isError || !receipt.data) return <div className="admin-empty"><h2>RECEIPT NOT FOUND</h2><Link to="/history">Return to history</Link></div>
 
   const data = receipt.data
   const discount = Number(data.discount?.amount ?? 0)
@@ -76,7 +76,7 @@ export function ReceiptPage() {
           <button type="button" className={paper === '80' ? 'selected' : ''} onClick={() => choosePaper('80')}>80 mm</button>
           <button type="button" className={paper === '58' ? 'selected' : ''} onClick={() => choosePaper('58')}>58 mm</button>
         </div>
-        <button type="button" className="receipt-print" onClick={() => window.print()}><Printer /> Print receipt</button>
+        <button type="button" className="admin-primary receipt-print" onClick={() => window.print()}><Printer /> Print receipt</button>
       </div>
 
       <article ref={paperRef} className={`thermal-receipt paper-${paper}`}>

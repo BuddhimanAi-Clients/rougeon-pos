@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { ArrowRight, Banknote, Gift, History, QrCode } from 'lucide-react'
+import { ArrowRight, ScanLine } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { parcelStatus } from '../lib/pr-delivery'
 import { apiRequest } from '../lib/api'
@@ -12,5 +12,17 @@ export function HistoryPage() {
   const [params, setParams] = useSearchParams()
   const page = Number(params.get('page') ?? 1)
   const sales = useQuery({ queryKey: ['pos-sales', page], queryFn: () => apiRequest<SalesResponse>(`/api/v1/pos/sales?page=${page}&limit=20`) })
-  return <main className="pos-content-page"><header className="pos-page-head"><div><p>SHIFT / TRANSACTION LOG</p><h1>SALES HISTORY</h1></div><History /></header>{sales.isPending ? <div className="pos-loading">Loading transactions…</div> : sales.data?.data.length ? <><div className="sales-table"><div className="sales-table-head"><span>Reference</span><span>Time</span><span>Method</span><span>Review</span><span>Total</span><span /></div>{sales.data.data.map((sale) => <Link to={`/history/${sale.id}`} key={sale.id}><strong>{sale.saleNumber}</strong><span>{new Date(sale.createdAt).toLocaleString()}</span><span className="method-cell">{sale.manualDiscountKind === 'pr' ? <><Gift /><span className="pr-method">PR · {sale.prRecipient}{sale.delivery && <em className={sale.delivery.status}>{parcelStatus[sale.delivery.status]}</em>}</span></> : <>{sale.paymentMethod === 'cash' ? <Banknote /> : <QrCode />}{sale.paymentMethod === 'split' ? `split · QR ${money.format(Number(sale.qrAmount ?? 0))} + cash ${money.format(Number(sale.cashAmount ?? 0))}` : sale.paymentMethod}</>}</span><span>{sale.needsReview ? <em className="review-flag">Review</em> : ''}</span><strong>{money.format(Number(sale.total))}</strong><ArrowRight /></Link>)}</div><nav className="pos-pagination"><button disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) })}>Previous</button><span>{page} / {sales.data.pagination.totalPages}</span><button disabled={page >= sales.data.pagination.totalPages} onClick={() => setParams({ page: String(page + 1) })}>Next</button></nav></> : <div className="pos-empty"><History /><h2>NO SALES YET</h2><p>Completed transactions from this cashier will appear here.</p><Link to="/sale">Start a sale</Link></div>}</main>
+  return <main className="admin-page"><header className="admin-page-head"><div><p>TRANSACTION LOG</p><h1>SALES HISTORY</h1><span>Sales recorded under your name, newest first.</span></div></header>
+    {sales.isPending ? <div className="admin-loading">Loading transactions…</div> : sales.data?.data.length ? <>
+      <div className="admin-data-table pos-history-table"><div className="admin-table-head"><span>Sale</span><span>Payment</span><span>Total</span><span>Review</span><span /></div>
+        {sales.data.data.map((sale) => <Link to={`/history/${sale.id}`} key={sale.id}>
+          <div><strong>{sale.saleNumber}</strong><small>{new Date(sale.createdAt).toLocaleString()}</small>{sale.manualDiscountKind === 'pr' && <small className="pos-kind pr">PR · {sale.prRecipient}{sale.delivery ? ` · ${parcelStatus[sale.delivery.status]}` : ''}</small>}</div>
+          {sale.manualDiscountKind === 'pr' ? <em className="admin-status pr">PR gift</em> : sale.paymentMethod === 'split' ? <div className="split-cell"><em className="admin-status warning">split</em>{sale.qrAmount && <small>QR {money.format(Number(sale.qrAmount ?? 0))} + cash {money.format(Number(sale.cashAmount ?? 0))}</small>}</div> : <em className="admin-status neutral">{sale.paymentMethod}</em>}
+          <strong>{money.format(Number(sale.total))}</strong>
+          {sale.needsReview ? <em className="admin-status warning">review</em> : <em className="admin-status active">clear</em>}<ArrowRight />
+        </Link>)}
+      </div>
+      <nav className="pos-pagination"><button className="admin-secondary" disabled={page <= 1} onClick={() => setParams({ page: String(page - 1) })}>Previous</button><span>{page} / {sales.data.pagination.totalPages}</span><button className="admin-secondary" disabled={page >= sales.data.pagination.totalPages} onClick={() => setParams({ page: String(page + 1) })}>Next</button></nav>
+    </> : <div className="admin-empty"><ScanLine /><h2>NO SALES YET</h2><p>Completed sales from this account appear here.</p><Link className="admin-secondary" to="/sale">Start a sale</Link></div>}
+  </main>
 }

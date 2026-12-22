@@ -18,7 +18,7 @@ export function PwaStatus() {
   const { pathname } = useLocation()
   useEffect(() => { notePageChange() }, [pathname])
   return <>
-    {offline && <div className={`pwa-offline${missing ? ' missing' : ''}`} role="status"><WifiOff /><span><strong>Offline · read-only.</strong> {missing ? 'This screen was not opened on this device before going offline, so some of it has nothing saved to show. ' : `Showing what this device saved${savedAt ? `, last updated ${age(savedAt)}` : ''}. `}Changes are off until you reconnect.</span></div>}
+    {offline && pathname !== '/sale' && pathname !== '/sync' && pathname !== '/success' && <div className={`pwa-offline${missing ? ' missing' : ''}`} role="status"><WifiOff /><span><strong>Offline.</strong> {missing ? 'This screen was not opened on this device before going offline, so some of it has nothing saved to show. ' : `Showing what this device saved${savedAt ? `, last updated ${age(savedAt)}` : ''}. `}New sale still works.</span></div>}
     {updateReady && !offline && <div className="pwa-update" role="status"><span>A new version is ready.</span><button type="button" onClick={applyUpdate}><RefreshCw />Reload</button></div>}
   </>
 }

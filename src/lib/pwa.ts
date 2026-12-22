@@ -1,15 +1,23 @@
 import { useSyncExternalStore } from 'react'
 
 /**
- * Installed-app state: offline (read-only), how old the saved data on screen is, and whether a new
- * version is waiting. "Offline" also covers a connection that is up but cannot reach the server: the
- * service worker then answers from saved data and marks it.
+ * Is the server reachable, how old is the data on screen, and is a new version waiting?
+ *
+ * "Offline" is decided by one thing only: whether our own server answers. The browser's own flag
+ * (navigator.onLine) and a single slow or failed request are hints that make the app check, never the
+ * verdict: the flag can be false with working internet (VPN, firewall, virtual network cards, a phone that
+ * woke up on another network), and the first request after sleep often goes into a dead connection.
  */
 type PwaState = { offline: boolean; savedAt: string | null; updateReady: boolean; missing: boolean }
 
-let state: PwaState = { offline: typeof navigator !== 'undefined' && !navigator.onLine, savedAt: null, updateReady: false, missing: false }
+let state: PwaState = { offline: false, savedAt: null, updateReady: false, missing: false }
 const listeners = new Set<() => void>()
 let registration: ServiceWorkerRegistration | null = null
+let onReconnect: () => void = () => undefined
+
+const PROBE_URL = `${(import.meta.env.VITE_API_URL ?? 'http://localhost:3000').replace(/\/$/, '')}/api/v1/health`
+const PROBE_TIMEOUTS_MS = [4_000, 7_000]
+const OFFLINE_CHECK_MS = 10_000
 
 function set(next: Partial<PwaState>) {
   const merged = { ...state, ...next }
@@ -22,27 +30,48 @@ export function usePwa() {
   return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener) } }, () => state)
 }
 
-/**
- * Writes are refused only when the device itself is offline. When it is online but the server could not
- * be reached, a write is still tried: it either works (and clears the banner) or fails with a clear error.
- */
-export const isReadOnly = () => typeof navigator !== 'undefined' && !navigator.onLine
+/** Writes are refused only once the server is known to be out of reach; until then they are tried. */
+export const isReadOnly = () => state.offline
 
-/** Called by apiRequest with each answer: a saved copy means offline, a live one means back online. */
-export function noteResponse(savedAt: string | null) {
-  if (savedAt === 'none') set({ offline: true, missing: true })
-  else if (savedAt) set({ offline: true, savedAt })
-  else if (navigator.onLine) set({ offline: false, savedAt: null, missing: false })
+function reached() {
+  const back = state.offline
+  set({ offline: false, savedAt: null, missing: false })
+  if (back) onReconnect()
+}
+
+async function serverAnswers() {
+  for (const timeout of PROBE_TIMEOUTS_MS) {
+    try {
+      // no-store also keeps the service worker out of it, so this is never a saved answer.
+      const response = await fetch(PROBE_URL, { cache: 'no-store', signal: AbortSignal.timeout(timeout) })
+      if (response.ok) return true
+    } catch { /* The second try gets a fresh connection if the first one was dead. */ }
+    await new Promise((resolve) => setTimeout(resolve, 400))
+  }
+  return false
+}
+
+let checking: Promise<boolean> | null = null
+/** Asks the server itself, twice before giving up. Resolves to whether it answered. */
+export function checkConnection(): Promise<boolean> {
+  checking ??= serverAnswers().then((online) => {
+    if (online) reached()
+    else set({ offline: true })
+    return online
+  }).finally(() => { checking = null })
+  return checking
+}
+
+/** Called by apiRequest with each answer. A live one proves we are online; a saved one is a reason to check. */
+export function noteResponse(savedAt: string | null, status = 200) {
+  if (!savedAt) { if (status < 500) reached(); return }
+  set(savedAt === 'none' ? { missing: true } : { savedAt })
+  void checkConnection()
 }
 
 /** A new screen: forget that the last one had nothing saved. */
 export function notePageChange() {
   set({ missing: false })
-}
-
-/** Forget saved API data (called on sign-out; the service worker also does this itself). */
-export function clearSavedData() {
-  navigator.serviceWorker?.controller?.postMessage({ type: 'CLEAR_SAVED_DATA' })
 }
 
 export function applyUpdate() {
@@ -53,11 +82,18 @@ export function applyUpdate() {
   waiting.postMessage({ type: 'SKIP_WAITING' })
 }
 
-export function registerPwa(onReconnect: () => void) {
-  window.addEventListener('online', () => { set({ offline: false }); onReconnect() })
-  // Showing saved data while the device says it is online: try the server again every 30 seconds.
-  window.setInterval(() => { if (state.offline && navigator.onLine) onReconnect() }, 30_000)
-  window.addEventListener('offline', () => set({ offline: true }))
+export function registerPwa(reconnected: () => void) {
+  onReconnect = reconnected
+  const check = () => { void checkConnection() }
+  window.addEventListener('online', check)
+  window.addEventListener('offline', check)
+  // A phone or laptop that slept gets no reliable event, so look again whenever the app comes to the front.
+  window.addEventListener('pageshow', check)
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check() })
+  // Offline is never final: keep asking until the server answers, whatever the browser says about the network.
+  window.setInterval(() => { if (state.offline) check() }, OFFLINE_CHECK_MS)
+  // Ask the browser not to clear the queue, catalogue and photos when space runs low.
+  void navigator.storage?.persist?.().catch(() => undefined)
   // Development serves unbundled files; the service worker is for built apps only.
   if (!import.meta.env.PROD || !('serviceWorker' in navigator)) return
   window.addEventListener('load', () => {

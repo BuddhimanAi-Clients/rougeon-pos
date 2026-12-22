@@ -1,29 +1,25 @@
 import { Img } from '../components/Img'
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Banknote, Check, Gift, ImageOff, Percent, Split, Truck, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { Banknote, Check, Gift, Percent, Split, Truck, Minus, PackageSearch, Plus, QrCode, Search, ShoppingCart, Trash2, WifiOff, X } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { toast } from 'sonner'
+import { AddItemSheet } from '../components/AddItemSheet'
+import { PayQr, QrImage } from '../components/PayQr'
 import { ApiError, apiRequest } from '../lib/api'
-import { readCatalog, saveCatalog } from '../lib/offline-db'
-import type { CatalogProduct, CatalogVariant, PaymentMethod, PaymentQr, Sale } from '../types/pos'
+import { authClient } from '../lib/auth-client'
+import { catalogQuery, isUnreachable, live, searchCatalog, serverQuery, useCatalog, usePaymentQr } from '../lib/catalog'
+import { isLocal, nepalPhone, registerCustomer, searchCustomers, sendCustomer, useCustomerBook } from '../lib/customers'
+import { queueSale } from '../lib/offline-db'
+import { checkConnection, usePwa } from '../lib/pwa'
+import { findRecordedSale, newestSaleTime, QUEUE_KEY, useSaleQueue } from '../lib/sale-queue'
+import type { CatalogProduct, CatalogVariant, CustomerInput, PaymentMethod, PosCustomer as Customer, QueuedSale, Sale, SaleItemInput } from '../types/pos'
 import { Select } from '../components/Select'
 import { PrDeliveryFields } from '../components/PrDeliveryFields'
 import { areaLabel } from '../lib/delivery'
 import { deliveryProblem, EMPTY_DELIVERY, usePrReceivers, type PrDelivery } from '../lib/pr-delivery'
 
-type ProductResponse = { data: CatalogProduct[]; pagination: { total: number } }
 type Line = { product: CatalogProduct; variant: CatalogVariant; qty: number }
-type Customer = {
-  id: string
-  fullName: string
-  normalizedPhone: string
-  normalizedEmail: string
-  eligibleNetSpend?: string
-  tierName?: string | null
-  discountPercent?: string
-  activatedAt?: string | null
-}
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
@@ -76,16 +72,49 @@ export function NewSalePage() {
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('cash')
   // Split payment: the cashier types the QR part; cash is always the rest.
   const [splitQrInput, setSplitQrInput] = useState('')
-  const [confirming, setConfirming] = useState(false)
+  // The way a sale is recorded is fixed when the cashier confirms, so the total cannot change while the customer pays.
+  const [confirming, setConfirming] = useState<null | 'live' | 'offline'>(null)
+  // On phones the ticket is under the products; the bar that jumps to it goes away once it is on screen.
+  const [ticketSeen, setTicketSeen] = useState(false)
+  useEffect(() => {
+    if (!tillPane.current) return
+    const observer = new IntersectionObserver(([entry]) => setTicketSeen(entry!.isIntersecting), { rootMargin: '0px 0px -40% 0px' })
+    observer.observe(tillPane.current)
+    return () => observer.disconnect()
+  }, [])
+  const [qrOpen, setQrOpen] = useState(false)
+  const [picking, setPicking] = useState<{ product: CatalogProduct; variant: CatalogVariant } | null>(null)
+  // The last attempt got no answer, so the server may already have this sale. Holds its newest sale from before that.
+  const [unsure, setUnsure] = useState<{ after: string | null; items: SaleItemInput[] } | null>(null)
+  const staff = authClient.useSession().data?.user
+  const { offline } = usePwa()
+  const offlineSale = confirming ? confirming === 'offline' : offline
+  // Until the server is updated it would drop the customer of an offline sale, so those are sold without one.
+  const offlineCustomers = useQuery(serverQuery).data?.offlineCustomers === true
+  const walkIn = offlineSale && !offlineCustomers
   const [customerSearch, setCustomerSearch] = useState('')
-  const [customer, setCustomer] = useState<Customer | null>(null)
+  const [chosenCustomer, setCustomer] = useState<Customer | null>(null)
+  // A saved customer can be minutes old and their tier may have changed since: ask before showing them a total.
+  const latest = useQuery({
+    queryKey: ['pos-customer-now', chosenCustomer?.normalizedPhone],
+    enabled: Boolean(chosenCustomer) && !isLocal(chosenCustomer?.id ?? 'local:') && !offline,
+    queryFn: async () => (await apiRequest<{ data: Customer[] }>(`/api/v1/pos/customers?limit=5&search=${encodeURIComponent(chosenCustomer!.normalizedPhone)}`, live(10_000))).data,
+    staleTime: 0,
+    gcTime: 0,
+    retry: false,
+  })
+  const checkingMember = latest.isLoading
+  const fresh = latest.data?.find((item) => item.id === chosenCustomer?.id)
+  const customer = walkIn || !chosenCustomer ? null : { ...chosenCustomer, ...fresh }
   const [newCustomer, setNewCustomer] = useState(false)
   // A cashier may withhold a discount the customer qualifies for; the server
   // records who did it and why. It can never be used to add a discount.
   const [applyDiscount, setApplyDiscount] = useState(true)
   const [waiverReason, setWaiverReason] = useState('')
   const [dobCalendar, setDobCalendar] = useState<'AD' | 'BS'>('AD')
-  const [manual, setManual] = useState<ManualDiscount | null>(null)
+  const [chosenManual, setManual] = useState<ManualDiscount | null>(null)
+  // The server only takes till discounts live.
+  const manual = offlineSale && chosenManual?.kind === 'discount' ? null : chosenManual
   const [discountOpen, setDiscountOpen] = useState(false)
   const isPr = manual?.kind === 'pr'
   const parcel = manual?.kind === 'pr' ? manual.delivery : undefined
@@ -105,44 +134,45 @@ export function NewSalePage() {
     setWaiverReason('')
   }
 
+  // This device's own list answers at once and works offline; the server adds anyone registered elsewhere since.
+  const customerBook = useCustomerBook()
+  const customerTerm = customerSearch.trim()
   const customers = useQuery({
-    queryKey: ['pos-customers', customerSearch],
-    enabled: customerSearch.trim().length >= 3,
-    queryFn: async () => (await apiRequest<{ data: Customer[] }>(`/api/v1/pos/customers?sort=name_asc&search=${encodeURIComponent(customerSearch)}`)).data,
+    queryKey: ['pos-customers', customerTerm],
+    enabled: customerTerm.length >= 3 && !offline,
+    queryFn: async () => (await apiRequest<{ data: Customer[] }>(`/api/v1/pos/customers?limit=8&sort=name_asc&search=${encodeURIComponent(customerTerm)}`)).data,
   })
-  const products = useQuery({
-    queryKey: ['pos-products', search],
-    // Keep showing the last results while the next search loads, so the grid does not flash empty.
-    placeholderData: keepPreviousData,
-    queryFn: async () => {
-      try {
-        const response = await apiRequest<ProductResponse>(`/api/v1/products?limit=50&channel=pos${search.trim() ? `&search=${encodeURIComponent(search.trim())}` : ''}`)
-        saveCatalog(response.data)
-        return response.data
-      } catch {
-        const cached = readCatalog<CatalogProduct[]>()
-        if (cached) return cached.filter(p => !search.trim() || p.name.toLowerCase().includes(search.toLowerCase()) || p.variants.some(v => v.sku.toLowerCase().includes(search.toLowerCase())))
-        throw new Error('Catalog unavailable')
-      }
-    },
-  })
-  const variants = useMemo(() => products.data?.flatMap(product => product.variants.map(variant => ({ product, variant }))) ?? [], [products.data])
+  const customerMatches = useMemo(() => {
+    if (customerTerm.length < 2) return []
+    const fresh = customers.data ?? []
+    const seen = new Set(fresh.map((item) => item.id))
+    return [...fresh, ...searchCustomers(customerBook, customerTerm).filter((item) => !seen.has(item.id))].slice(0, 8)
+  }, [customerBook, customerTerm, customers.data])
+
+  const catalog = useCatalog()
+  const queued = useSaleQueue()
+  // Sales waiting on this device have already left the shelf, whatever the server's count says.
+  const products = useMemo(() => {
+    const sold = new Map<string, number>()
+    for (const sale of queued) for (const item of sale.items) sold.set(item.variantId, (sold.get(item.variantId) ?? 0) + item.qty)
+    if (!sold.size) return catalog.data
+    return catalog.data?.map(product => ({ ...product, variants: product.variants.map(variant => sold.has(variant.id) ? { ...variant, stockQty: Math.max(0, (variant.stockQty ?? 0) - sold.get(variant.id)!) } : variant) }))
+  }, [catalog.data, queued])
+  const shown = useMemo(() => searchCatalog(products ?? [], search), [products, search])
   const itemCount = lines.reduce((count, line) => count + line.qty, 0)
   const inTicket = (variantId: string) => lines.find(line => line.variant.id === variantId)?.qty ?? 0
 
-  // A barcode scanner types the SKU and presses Enter: an exact SKU adds the item at once.
+  // A barcode scanner types the SKU and presses Enter. A scan is deliberate, and the next one may follow at once, so an exact SKU is added without the sheet.
   async function addBySku() {
     const term = search.trim().toLowerCase()
     if (!term) return
     const findIn = (list: CatalogProduct[]) => list.flatMap(product => product.variants.map(variant => ({ product, variant }))).find(({ variant }) => variant.sku.toLowerCase() === term)
-    // The grid may still be loading the results for what was just typed, so look the SKU up directly.
-    let match = findIn(products.data ?? [])
-    if (!match) {
-      try { match = findIn((await apiRequest<ProductResponse>(`/api/v1/products?limit=10&channel=pos&search=${encodeURIComponent(search.trim())}`)).data) }
-      catch { match = findIn(readCatalog<CatalogProduct[]>() ?? []) }
-    }
-    if (match) { add(match.product, match.variant); setSearch('') }
-    else toast.error(`No product with SKU ${search.trim()}`)
+    // Not here: it may have been added to the shop since the last refresh.
+    const match = findIn(products ?? []) ?? (shown.length || offline ? undefined : findIn(await client.fetchQuery({ ...catalogQuery, staleTime: 0 }).catch(() => [])))
+    if (match) { if (add(match.product, match.variant)) toast.success(`Added ${match.product.name} · ${match.variant.size}`); setSearch('') }
+    // Enter on a phone keyboard after typing a name: just show the results.
+    else if (shown.length) searchInput.current?.blur()
+    else toast.error(`Nothing found for ${search.trim()}`)
   }
   const subtotal = lines.reduce((sum, line) => sum + Number(line.variant.price) * line.qty, 0)
   const saleSavings = lines.reduce((sum, line) => line.variant.originalPrice ? sum + (Number(line.variant.originalPrice) - Number(line.variant.price)) * line.qty : sum, 0)
@@ -161,84 +191,151 @@ export function NewSalePage() {
   const splitCash = Math.round((estimatedTotal - splitQr) * 100) / 100
   const splitValid = splitQr > 0 && splitCash > 0
   const reasonMissing = discountWithheld && waiverReason.trim().length < 3
-  const paymentQr = useQuery({
-    queryKey: ['pos-payment-qr'],
-    enabled: usesQr,
-    staleTime: 60_000,
-    retry: false,
-    queryFn: async () => (await apiRequest<{ data: PaymentQr }>('/api/v1/pos/payment-qr')).data,
-  })
+  const paymentQr = usePaymentQr()
 
-  function add(product: CatalogProduct, variant: CatalogVariant) {
+  /** Returns false when there is not enough stock left. */
+  function add(product: CatalogProduct, variant: CatalogVariant, qty = 1) {
     const available = variant.stockQty ?? 0
-    if (available <= 0) return toast.error(`${variant.sku} is out of stock`)
-    setLines(current => {
-      const item = current.find(line => line.variant.id === variant.id)
-      if (item && item.qty >= available) {
-        toast.error(`Only ${available} units available`)
-        return current
-      }
-      return item
-        ? current.map(line => line.variant.id === variant.id ? { ...line, qty: line.qty + 1 } : line)
-        : [...current, { product, variant, qty: 1 }]
-    })
+    const already = inTicket(variant.id)
+    if (available <= 0) { toast.error(`${variant.sku} is out of stock`); return false }
+    if (already + qty > available) { toast.error(`Only ${available} units available`); return false }
+    setLines(current => current.some(line => line.variant.id === variant.id)
+      ? current.map(line => line.variant.id === variant.id ? { ...line, qty: line.qty + qty } : line)
+      : [...current, { product, variant, qty }])
+    return true
   }
   function quantity(id: string, qty: number) {
-    setLines(current => qty <= 0
-      ? current.filter(line => line.variant.id !== id)
-      : current.map(line => line.variant.id === id ? { ...line, qty: Math.min(qty, line.variant.stockQty ?? qty) } : line))
+    const removed = lines.find(line => line.variant.id === id)
+    if (qty <= 0 && removed) {
+      setLines(current => current.filter(line => line.variant.id !== id))
+      toast(`${removed.product.name} · ${removed.variant.size} removed`, { action: { label: 'Undo', onClick: () => setLines(current => current.some(line => line.variant.id === id) ? current : [...current, removed]) } })
+      return
+    }
+    setLines(current => current.map(line => line.variant.id === id ? { ...line, qty: Math.min(qty, line.variant.stockQty ?? qty) } : line))
   }
   /** A sale started or ended while the ticket was open: show today's prices before anyone pays. */
   async function refreshTicketPrices() {
-    const fresh = await Promise.all(lines.map(async line => {
-      const found = await apiRequest<ProductResponse>(`/api/v1/products?limit=10&channel=pos&search=${encodeURIComponent(line.variant.sku)}`)
-      return found.data.flatMap(product => product.variants.map(variant => ({ product, variant }))).find(({ variant }) => variant.id === line.variant.id)
-    }))
-    setLines(current => current.map(line => ({ ...line, ...fresh.find(item => item?.variant.id === line.variant.id) })))
+    const fresh = (await client.fetchQuery({ ...catalogQuery, staleTime: 0 })).flatMap(product => product.variants.map(variant => ({ product, variant })))
+    setLines(current => current.map(line => ({ ...line, ...fresh.find(item => item.variant.id === line.variant.id) })))
     setSplitQrInput('')
-    void client.invalidateQueries({ queryKey: ['pos-products'] })
   }
-  const complete = useMutation({
-    mutationFn: async () => {
-      if (!navigator.onLine) throw new Error('Reconnect before completing this sale.')
-      if (!customer && !isPr) throw new Error('Select a customer before completing this sale.')
-      return (await apiRequest<{ data: Sale }>('/api/v1/pos/sales', {
+
+  const items = lines.map(line => ({ variantId: line.variant.id, qty: line.qty }))
+  const split = isSplit && !isPr ? { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } : undefined
+
+  /** Kept on this device and sent by itself when the server answers again. */
+  async function saveOffline(): Promise<QueuedSale> {
+    const sale: QueuedSale = {
+      clientSaleId: crypto.randomUUID(),
+      occurredAt: new Date().toISOString(),
+      items,
+      paymentMethod,
+      ...(split ? { split } : {}),
+      ...(customer ? { customer: { id: customer.id, name: customer.fullName } } : {}),
+      ...(discountWithheld ? { discountWaiverReason: waiverReason.trim() } : {}),
+      ...(staff ? { staffId: staff.id, staffName: staff.name } : {}),
+      ...(unsure ? { maybeSavedAfter: unsure.after } : {}),
+      previewItems: lines.map(({ product, variant, qty }) => ({ variantId: variant.id, qty, productName: product.name, sku: variant.sku, size: variant.size, color: variant.color, price: variant.price })),
+      previewTotal: estimatedTotal.toFixed(2),
+    }
+    try { await queueSale(sale) } catch { throw new Error('This device could not save the sale. Free some storage space and try again. Do not hand over the items yet.') }
+    return sale
+  }
+
+  async function saveLive(): Promise<Sale> {
+    if (!customer && !isPr) throw new Error('Select a customer before completing this sale.')
+    if (unsure) {
+      const recorded = await findRecordedSale(unsure.after, unsure.items)
+      setUnsure(null)
+      if (recorded) {
+        if (JSON.stringify(unsure.items) === JSON.stringify(items)) return recorded
+        throw new Error(`The earlier attempt was saved as ${recorded.saleNumber}, before you changed the ticket. Check History before charging again.`)
+      }
+    }
+    // Also proves the server answers before anything is sent, so a failure up to here is safe to repeat.
+    const after = await newestSaleTime()
+    const customerProfileId = customer && isLocal(customer.id) ? await sendCustomer(customer.id) : customer?.id
+    try {
+      const { data } = await apiRequest<{ data: Sale }>('/api/v1/pos/sales', {
         method: 'POST',
+        signal: AbortSignal.timeout(30_000),
         body: JSON.stringify({
-          ...(customer ? { customerProfileId: customer.id } : {}),
+          ...(customerProfileId ? { customerProfileId } : {}),
           paymentMethod: isPr ? 'cash' : paymentMethod,
           ...(manual ? { manualDiscount: manual.kind === 'pr'
             ? { kind: 'pr', recipient: manual.recipient, reason: manual.reason, ...(manual.delivery ? { delivery: manual.delivery } : {}) }
             : { kind: 'discount', [manual.mode]: manual.mode === 'percent' ? String(manual.value) : manual.value.toFixed(2), reason: manual.reason } } : {}),
-          ...(isSplit && !isPr ? { split: { cashAmount: splitCash.toFixed(2), qrAmount: splitQr.toFixed(2) } } : {}),
-          items: lines.map(line => ({ variantId: line.variant.id, qty: line.qty })),
+          ...(split ? { split } : {}),
+          items,
+          // Chrome resends a request by itself when a connection drops; the server records one id once.
+          requestId: crypto.randomUUID(),
           // Only an API that knows about sales accepts this check.
           ...(lines.every(line => line.product.sale !== undefined) ? { expectedSubtotal: subtotal.toFixed(2) } : {}),
           ...(discountWithheld ? { applyMembershipDiscount: false, discountWaiverReason: waiverReason.trim() } : {}),
         }),
-      })).data
+      })
+      if (!data?.id) throw new ApiError(0)
+      return data
+    } catch (error) {
+      // No answer after sending: it may or may not be saved. The next try looks before it sends again.
+      if (isUnreachable(error)) setUnsure({ after, items })
+      throw error
+    }
+  }
+
+  const complete = useMutation({
+    mutationFn: async (mode: 'live' | 'offline') => mode === 'offline' ? { kind: 'queued' as const, queued: await saveOffline() } : { kind: 'synced' as const, sale: await saveLive() },
+    onSuccess: result => {
+      setLines([]); setSplitQrInput(''); setPaymentMethod('cash'); setManual(null); selectCustomer(null); setUnsure(null); setConfirming(null)
+      if (result.kind === 'queued') void client.invalidateQueries({ queryKey: QUEUE_KEY })
+      else void client.invalidateQueries({ queryKey: catalogQuery.queryKey })
+      navigate('/success', { state: result })
     },
-    onSuccess: sale => { setLines([]); setSplitQrInput(''); setPaymentMethod('cash'); setManual(null); selectCustomer(null); navigate('/success', { state: { kind: 'synced', sale } }) },
-    onError: (error: Error) => {
-      toast.error(error.message)
+    onError: async (error: Error) => {
+      if (isUnreachable(error)) {
+        const online = await checkConnection()
+        toast.error(online ? 'The connection dropped for a moment. The ticket is kept: press Complete sale again.' : 'No answer from the server. The ticket is kept: check the total, then save it as an offline sale.', { duration: 9_000 })
+      } else toast.error(error.message, { duration: 7_000 })
+      setConfirming(null)
       if (error instanceof ApiError && error.code === 'PRICES_CHANGED') refreshTicketPrices().catch(() => toast.error('The new prices did not load. Remove the items and add them again.'))
     },
   })
   const create = useMutation({
-    mutationFn: (body: unknown) => apiRequest<{ data: Customer }>('/api/v1/pos/customers', { method: 'POST', body: JSON.stringify(body) }),
-    onSuccess: ({ data }) => { selectCustomer(data); setNewCustomer(false); toast.success('Customer created and selected') },
+    mutationFn: async (input: CustomerInput) => {
+      const phone = nepalPhone(input.phone)
+      if (!phone) throw new Error('Enter a valid Nepal mobile number (10 digits starting with 9)')
+      const email = input.email.trim().toLowerCase()
+      const known = customerBook.find(item => item.normalizedPhone === phone || item.normalizedEmail === email)
+      if (known) return { customer: known, known: true }
+      return { customer: await registerCustomer(client, input, offline), known: false }
+    },
+    onSuccess: ({ customer: next, known }) => {
+      selectCustomer(next); setNewCustomer(false); setCustomerSearch('')
+      toast.success(known ? `${next.fullName} is already a customer. Selected.` : next.pending ? 'Customer saved on this device and selected' : 'Customer created and selected')
+    },
     onError: (error: Error) => toast.error(error.message),
   })
+  const prOffline = isPr && offlineSale
+  const needsCustomer = !customer && !isPr && !walkIn
+  const cannotPay = !lines.length || (checkingMember && !confirming) || needsCustomer || complete.isPending || tooLarge || prOffline
+  function confirmSale() {
+    if (reasonMissing) toast.error('Enter a reason for removing the member discount')
+    else if (isSplit && !isPr && !splitValid) toast.error('Enter how much is paid by QR and how much in cash')
+    else setConfirming(offline ? 'offline' : 'live')
+  }
 
   return <>
     {newCustomer && <div className="sale-confirm-backdrop" role="dialog" aria-modal="true"><section className="sale-confirm customer-create">
-      <button className="sale-confirm-close" onClick={() => setNewCustomer(false)}><X /></button>
+      <button className="sale-confirm-close" aria-label="Close" onClick={() => setNewCustomer(false)}><X /></button>
       <p>CREATE CUSTOMER</p><h2>NEW PROFILE</h2>
+      {offline && <small className="offline-hint"><WifiOff />Saved on this device now, and registered when the internet is back.</small>}
       <form onSubmit={event => {
         event.preventDefault()
         const form = new FormData(event.currentTarget)
         const date = String(form.get('dob')).split('-').map(Number)
-        create.mutate({ fullName: form.get('fullName'), phone: form.get('phone'), email: form.get('email'), dobCalendar, dob: { year: date[0], month: date[1], day: date[2] } })
+        const text = (name: string) => String(form.get(name) ?? '').trim()
+        if (date[1]! > 12 || date[2]! > 32) { toast.error('Check the date of birth'); return }
+        create.mutate({ fullName: text('fullName'), phone: text('phone'), email: text('email'), dobCalendar, dob: { year: date[0]!, month: date[1]!, day: date[2]! } })
       }}>
         <label>Full name<input name="fullName" required /></label>
         <label>Phone<input name="phone" type="tel" inputMode="tel" autoComplete="off" placeholder="98XXXXXXXX" required /></label>
@@ -247,15 +344,17 @@ export function NewSalePage() {
         {dobCalendar === 'AD'
           ? <label>Date of birth<input key="ad" name="dob" type="date" max={new Date().toISOString().slice(0, 10)} required /></label>
           : <label>Date of birth (BS, YYYY-MM-DD)<input key="bs" name="dob" pattern="\d{4}-\d{1,2}-\d{1,2}" placeholder="2057-05-15" required /></label>}
-        <button className="pos-primary-button" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Create & select'}</button>
+        <button className="admin-primary" disabled={create.isPending}>{create.isPending ? 'Saving…' : 'Create & select'}</button>
       </form>
     </section></div>}
     <main className="sale-page"><section className="catalog-pane">
-      <header className="sale-page-head"><div><p>SHIFT / NEW TRANSACTION</p><h1>NEW SALE</h1></div><div className="catalog-count">{products.data?.length ?? 0}<span>products · {variants.length} sizes</span></div></header>
+      <header className="admin-page-head"><div><p>COUNTER</p><h1>NEW SALE</h1></div><span className="catalog-count">{shown.length} products</span></header>
+      {offline && <div className="offline-strip" role="status"><WifiOff /><span><strong>Offline. You can keep selling.</strong> Sales are saved on this device and send themselves when the internet is back.</span></div>}
       <form className="pos-search" onSubmit={event => { event.preventDefault(); void addBySku() }}><Search /><input ref={searchInput} autoFocus value={search} onChange={event => setSearch(event.target.value)} placeholder="Search product name or scan SKU" aria-label="Search product name or scan SKU" /><kbd>F2</kbd></form>
-      {products.isError ? <div className="pos-empty"><PackageSearch /><h2>CATALOGUE UNAVAILABLE</h2><p>Connect before completing a customer sale.</p></div>
-        : products.data?.length === 0 ? <div className="pos-empty"><PackageSearch /><h2>NO MATCHES</h2><p>Try another name or SKU.</p></div>
-        : <div className="product-pick-grid">{products.data?.map(product => {
+      {!products && catalog.isError ? <div className="admin-empty"><PackageSearch /><h2>CATALOGUE UNAVAILABLE</h2><p>Connect once so the products can be saved on this device.</p></div>
+        : !products ? <div className="admin-loading">Loading products…</div>
+        : !shown.length ? <div className="admin-empty"><PackageSearch /><h2>NO MATCHES</h2><p>Try another name, colour or SKU.</p></div>
+        : <div className="product-pick-grid">{shown.map(product => {
           const colours = [...new Set(product.variants.map(variant => variant.color))]
           const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
           const prices = product.variants.map(variant => Number(variant.price))
@@ -268,7 +367,7 @@ export function NewSalePage() {
                 {colours.length > 1 && <span>{colour}</span>}
                 <div>{product.variants.filter(variant => variant.color === colour).sort((a, b) => sizeRank(a.size) - sizeRank(b.size)).map(variant => {
                   const left = (variant.stockQty ?? 0) - inTicket(variant.id)
-                  return <button type="button" key={variant.id} disabled={left <= 0} title={`${variant.sku} · ${variant.stockQty ?? 0} in stock`} aria-label={`Add ${product.name} ${variant.color} ${variant.size}, ${left} left`} onClick={() => add(product, variant)} className={inTicket(variant.id) ? 'in-ticket' : ''}>
+                  return <button type="button" key={variant.id} disabled={left <= 0} title={`${variant.sku} · ${variant.stockQty ?? 0} in stock`} aria-label={`Add ${product.name} ${variant.color} ${variant.size}, ${left} left`} onClick={() => setPicking({ product, variant })} className={inTicket(variant.id) ? 'in-ticket' : ''}>
                     <b>{variant.size}</b><small>{left <= 0 ? 'out' : left}</small>
                   </button>
                 })}</div>
@@ -278,10 +377,10 @@ export function NewSalePage() {
         })}</div>}
     </section><aside className="till-pane" ref={tillPane}>
       <header><div><ShoppingCart /><span>CURRENT TICKET</span></div><strong>{String(itemCount).padStart(2, '0')}</strong></header>
-      <div className="payment-methods customer-picker">
-        <p>CUSTOMER / MEMBERSHIP <button type="button" onClick={() => setNewCustomer(true)}><Plus /> New</button></p>
-        {customer ? <><p><strong>{customer.fullName}</strong> · {customer.normalizedPhone}<button onClick={() => selectCustomer(null)}>Change</button></p>
-          <div className="membership-ticket-summary"><span>{customer.tierName ?? 'No active tier'}</span><strong>{memberPercent > 0 ? `${memberPercent}% member price` : 'Standard price'}</strong>{customer.eligibleNetSpend !== undefined && <small>Eligible spend: {money.format(Number(customer.eligibleNetSpend))}</small>}</div>
+      <div className="customer-picker">
+        <header><span>Customer / membership</span>{!walkIn && <button type="button" onClick={() => setNewCustomer(true)}><Plus />New</button>}</header>
+        {walkIn ? <div className="offline-strip"><WifiOff /><span>Offline sales are saved without a customer for now{chosenCustomer ? `, so ${chosenCustomer.fullName}'s discount and points do not apply` : ''}. Normal shop price.</span></div> : customer ? <><p><strong>{customer.fullName}</strong> <span>{customer.normalizedPhone.replace('+977', '')}</span><button type="button" onClick={() => selectCustomer(null)}>Change</button></p>
+          <div className="membership-ticket-summary"><span>{customer.pending ? 'New · waiting to be registered' : customer.tierName ?? 'No active tier'}</span><strong>{memberPercent > 0 ? `${memberPercent}% member price` : 'Standard price'}</strong>{customer.eligibleNetSpend !== undefined && <small>Eligible spend: {money.format(Number(customer.eligibleNetSpend))}</small>}</div>
           {memberPercent > 0 && <div className={`discount-control ${applyDiscount ? '' : 'withheld'}`}>
             <label><input type="checkbox" checked={applyDiscount} onChange={event => setApplyDiscount(event.target.checked)} /><span>Apply member discount</span></label>
             {!applyDiscount && <>
@@ -289,36 +388,45 @@ export function NewSalePage() {
               <small>This sale will be logged under your name with this reason.</small>
             </>}
           </div>}
-        </> : <><input value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" />{customers.data?.map(result => <button key={result.id} onClick={() => { selectCustomer(result); setCustomerSearch('') }}>{result.fullName} · {result.normalizedPhone}</button>)}</>}
+        </> : <><input value={customerSearch} onChange={event => setCustomerSearch(event.target.value)} placeholder="Search phone, email, or name" aria-label="Search customers" />
+          {customerMatches.map(result => <button type="button" className="customer-match" key={result.id} onClick={() => { selectCustomer(result); setCustomerSearch('') }}><strong>{result.fullName}</strong><span>{result.normalizedPhone?.replace('+977', '')}{Number(result.discountPercent ?? 0) > 0 ? ` · ${Number(result.discountPercent)}% off` : ''}</span></button>)}
+          {customerTerm.length >= 3 && !customerMatches.length && !customers.isFetching && <button type="button" className="customer-match none" onClick={() => setNewCustomer(true)}><strong>No match</strong><span>Add as a new customer</span></button>}</>}
       </div>
       <div className="ticket-lines">{lines.length ? lines.map(line => <article key={line.variant.id}>
         <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}{line.product.sale && line.variant.originalPrice && <em className="sale-line-tag">{line.product.sale.name} −{line.product.sale.percent}%</em>}</div>
         <strong>{money.format(Number(line.variant.price) * line.qty)}{line.variant.originalPrice && <s>{money.format(Number(line.variant.originalPrice) * line.qty)}</s>}</strong>
-        <div className="ticket-quantity"><button onClick={() => quantity(line.variant.id, line.qty - 1)}><Minus /></button><span>{line.qty}</span><button onClick={() => quantity(line.variant.id, line.qty + 1)}><Plus /></button></div>
-        <button className="ticket-remove" onClick={() => quantity(line.variant.id, 0)}><Trash2 /></button>
-      </article>) : <div className="empty-ticket"><ShoppingCart /><p>Add a variant to begin.</p></div>}</div>
+        <div className="ticket-quantity"><button type="button" aria-label="One less" onClick={() => quantity(line.variant.id, line.qty - 1)}><Minus /></button><span>{line.qty}</span><button type="button" aria-label="One more" disabled={line.qty >= (line.variant.stockQty ?? line.qty + 1)} onClick={() => quantity(line.variant.id, line.qty + 1)}><Plus /></button></div>
+        <button type="button" className="ticket-remove" aria-label={`Remove ${line.product.name}`} onClick={() => quantity(line.variant.id, 0)}><Trash2 /></button>
+      </article>) : <div className="empty-ticket"><ShoppingCart /><p>Tap a size to add an item.</p></div>}</div>
       <div className="till-bottom">
         {manual ? <div className={`manual-discount-chip ${isPr ? 'pr' : ''}`}>
           {parcel ? <Truck /> : isPr ? <Gift /> : <Percent />}
           <div><strong>{isPr ? `PR giveaway · ${manual.recipient}` : manual.mode === 'percent' ? `${manual.value}% off` : `${money.format(manual.value)} off`}</strong><small>{parcel ? `Courier to ${parcel.name}, ${areaLabel(parcel.branch)}` : manual.reason}</small></div>
           <button type="button" onClick={() => setDiscountOpen(true)}>Edit</button>
           <button type="button" aria-label="Remove discount" onClick={() => setManual(null)}><X /></button>
-        </div> : <button type="button" className="add-discount-button" disabled={!lines.length} onClick={() => setDiscountOpen(true)}><Percent />Discount or PR giveaway</button>}
-        {isPr ? <div className="pr-no-payment"><Gift /><span>{parcel ? 'No payment. Items leave stock now, and the admin packs and sends the parcel.' : 'No payment. Items leave stock as a PR giveaway and do not count as sales.'}</span></div> : <><div className="payment-methods"><p>PAYMENT METHOD</p><button className={paymentMethod === 'cash' ? 'selected' : ''} onClick={() => setPaymentMethod('cash')}><Banknote />Cash</button><button className={paymentMethod === 'qr' ? 'selected' : ''} onClick={() => setPaymentMethod('qr')}><QrCode />QR</button><button className={isSplit ? 'selected' : ''} onClick={() => setPaymentMethod('split')}><Split />Split</button></div>
-        {isSplit && <div className="split-amounts"><label><span>QR amount</span><input inputMode="decimal" placeholder="0" value={splitQrInput} onChange={event => setSplitQrInput(event.target.value.replace(/[^0-9.]/g, ''))} /></label><label><span>Cash amount</span><input inputMode="decimal" placeholder="0" value={splitQr > 0 && splitCash >= 0 ? String(splitCash) : ''} onChange={event => { const cash = Number(event.target.value.replace(/[^0-9.]/g, '')) || 0; setSplitQrInput(cash > 0 && cash < estimatedTotal ? String(Math.round((estimatedTotal - cash) * 100) / 100) : '') }} /></label><small className={splitQrInput && !splitValid ? 'invalid' : ''}>{!lines.length ? 'Add items first, then enter one amount; the other fills in.' : splitValid ? `QR ${money.format(splitQr)} + cash ${money.format(splitCash)} = ${money.format(estimatedTotal)}` : splitQrInput ? `Each part must be more than zero and together equal ${money.format(estimatedTotal)}.` : 'Enter one amount; the other fills in.'}</small></div>}</>}
+        </div> : offlineSale ? <small className="offline-hint"><Percent />{chosenManual ? 'Your discount is off: discounts need the internet.' : 'Discounts and PR giveaways need the internet.'}</small> : <button type="button" className="add-discount-button" disabled={!lines.length} onClick={() => setDiscountOpen(true)}><Percent />Discount or PR giveaway</button>}
+        {isPr ? <div className="pr-no-payment"><Gift /><span>{parcel ? 'No payment. Items leave stock now, and the admin packs and sends the parcel.' : 'No payment. Items leave stock as a PR giveaway and do not count as sales.'}</span></div> : <><div className="payment-methods"><p>Payment method</p><button className={paymentMethod === 'cash' ? 'selected' : ''} onClick={() => setPaymentMethod('cash')}><Banknote />Cash</button><button className={paymentMethod === 'qr' ? 'selected' : ''} onClick={() => setPaymentMethod('qr')}><QrCode />QR</button><button className={isSplit ? 'selected' : ''} onClick={() => setPaymentMethod('split')}><Split />Split</button></div>
+        {isSplit && <div className="split-amounts"><label><span>QR amount</span><input inputMode="decimal" placeholder="0" value={splitQrInput} onChange={event => setSplitQrInput(event.target.value.replace(/[^0-9.]/g, ''))} /></label><label><span>Cash amount</span><input inputMode="decimal" placeholder="0" value={splitQr > 0 && splitCash >= 0 ? String(splitCash) : ''} onChange={event => { const cash = Number(event.target.value.replace(/[^0-9.]/g, '')) || 0; setSplitQrInput(cash > 0 && cash < estimatedTotal ? String(Math.round((estimatedTotal - cash) * 100) / 100) : '') }} /></label><small className={splitQrInput && !splitValid ? 'invalid' : ''}>{!lines.length ? 'Add items first, then enter one amount; the other fills in.' : splitValid ? `QR ${money.format(splitQr)} + cash ${money.format(splitCash)} = ${money.format(estimatedTotal)}` : splitQrInput ? `Each part must be more than zero and together equal ${money.format(estimatedTotal)}.` : 'Enter one amount; the other fills in.'}</small></div>}
+        {usesQr && <button type="button" className="qr-card" onClick={() => setQrOpen(true)}>{paymentQr.data ? <QrImage query={paymentQr} /> : <QrCode />}<span><strong>Show QR to customer</strong><small>{[paymentQr.data?.providerName, paymentQr.data?.accountName].filter(Boolean).join(' · ') || 'Tap to open full screen'}</small></span><b>{money.format(isSplit ? splitQr : estimatedTotal)}</b></button>}</>}
         <div className="till-total">{saleSavings > 0 && <><span>Normal price</span><strong>{money.format(subtotal + saleSavings)}</strong><span>Sale</span><strong>−{money.format(saleSavings)}</strong></>}<span>Merchandise subtotal</span><strong>{money.format(subtotal)}</strong>{discountAmount > 0 && <><span>Member discount · {discountPercent}%</span><strong>−{money.format(discountAmount)}</strong></>}{discountWithheld && <><span>Member discount removed</span><strong>{money.format(0)}</strong></>}{manual && manualAmount > 0 && <><span>{isPr ? 'PR giveaway · 100%' : manual.mode === 'percent' ? `Discount · ${manual.value}%` : 'Discount'}</span><strong>−{money.format(manualAmount)}</strong></>}<span>{isPr ? 'To pay' : 'Estimated total'}</span><strong>{money.format(estimatedTotal)}</strong></div>
-        {!navigator.onLine && <div className="offline-notice"><WifiOff /> Reconnect to complete this membership sale.</div>}
-        <button className={`complete-sale-button ${isPr ? 'pr' : ''}`} disabled={!lines.length || (!customer && !isPr) || complete.isPending || !navigator.onLine || tooLarge} onClick={() => { if (!customer && !isPr) toast.error('Select a customer first'); else if (tooLarge) toast.error('The discount is more than the ticket total'); else if (reasonMissing) toast.error('Enter a reason for removing the member discount'); else if (isSplit && !splitValid) toast.error('Enter how much is paid by QR and how much in cash'); else setConfirming(true) }}>{complete.isPending ? 'Processing…' : parcel ? 'Create PR parcel' : isPr ? 'Record PR giveaway' : 'Complete sale'}<span>→</span></button>
-        <small>Membership totals are estimated here and rechecked by the server at payment.</small>
+        {unsure && <div className="offline-strip warn"><WifiOff /><span>The last try got no answer. The app checks whether it was saved before sending it again.</span></div>}
+        <button type="button" className={`complete-sale-button ${isPr ? 'pr' : ''}`} disabled={cannotPay} onClick={confirmSale}>{complete.isPending ? 'Saving…' : checkingMember && lines.length ? 'Checking member…' : prOffline ? 'PR needs the internet' : needsCustomer && lines.length ? 'Select a customer' : tooLarge ? 'Discount is too large' : parcel ? 'Create PR parcel' : isPr ? 'Record PR giveaway' : offlineSale ? 'Save offline sale' : 'Complete sale'}<span>→</span></button>
+        <small>{offlineSale ? 'Prices are the ones last saved on this device.' : 'Member discounts are checked again by the server at payment.'}</small>
       </div>
     </aside></main>
     {/* On phones and small tablets the ticket sits below the catalogue; this bar jumps to it. */}
-    <button type="button" className={`ticket-jump ${itemCount ? 'has-items' : ''}`} onClick={() => tillPane.current?.scrollIntoView({ behavior: 'smooth' })}>
+    {!ticketSeen && <button type="button" className={`ticket-jump ${itemCount ? 'has-items' : ''}`} onClick={() => tillPane.current?.scrollIntoView({ behavior: 'smooth' })}>
       <ShoppingCart /><span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{isPr ? ` · PR for ${manual.recipient}` : customer ? ` · ${customer.fullName}` : ' · no customer yet'}</span><strong>{money.format(estimatedTotal)}</strong>
-    </button>
-    {confirming && <div className="sale-confirm-backdrop" role="dialog" aria-modal="true">
+    </button>}
+    {picking && <AddItemSheet key={picking.variant.id} product={picking.product} variants={[...picking.product.variants].sort((a, b) => a.color.localeCompare(b.color) || sizeRank(a.size) - sizeRank(b.size))} picked={picking.variant} inTicket={inTicket} onClose={() => setPicking(null)} onAdd={(variant, qty) => { if (add(picking.product, variant, qty)) toast.success(`Added ${qty} × ${picking.product.name} · ${variant.size}`, { duration: 1800 }); setPicking(null) }} />}
+    {qrOpen && !confirming && <PayQr query={paymentQr} amount={isSplit ? splitQr : estimatedTotal} note={isSplit ? `QR part of ${money.format(estimatedTotal)}` : undefined} onClose={() => setQrOpen(false)} />}
+    {confirming && usesQr && !isPr && <PayQr query={paymentQr} amount={isSplit ? splitQr : estimatedTotal} note={isSplit ? `QR part of ${money.format(estimatedTotal)}` : `${itemCount} ${itemCount === 1 ? 'item' : 'items'}`} pending={complete.isPending} paidLabel={isSplit ? 'Both received' : 'Payment received'} onPaid={() => complete.mutate(confirming)} onClose={() => setConfirming(null)}>
+      {isSplit && <dl className="sale-split"><dt>By QR</dt><dd>{money.format(splitQr)}</dd><dt>In cash</dt><dd>{money.format(splitCash)}</dd></dl>}
+      {offlineSale && <small className="offline-hint"><WifiOff />Offline: check the payment on your own phone too. The sale is saved on this device.</small>}
+    </PayQr>}
+    {confirming && (isPr || !usesQr) && <div className="sale-confirm-backdrop" role="dialog" aria-modal="true">
       {isPr ? <section className="sale-confirm pr-confirm">
-        <button className="sale-confirm-close" onClick={() => setConfirming(false)}><X /></button>
+        <button className="sale-confirm-close" disabled={complete.isPending} onClick={() => setConfirming(null)}><X /></button>
         <p>{parcel ? 'PR PARCEL' : 'PR GIVEAWAY'}</p>
         <h2>{parcel ? 'SEND' : 'GIVE AWAY'} {itemCount} {itemCount === 1 ? 'ITEM' : 'ITEMS'}?</h2>
         <span>To <b>{manual.recipient}</b> · {manual.reason}</span>
@@ -326,29 +434,20 @@ export function NewSalePage() {
         {parcel && <address className="pr-send-to"><Truck /><div><strong>{parcel.name} · {parcel.phone.replace('+977', '')}</strong><span>{parcel.address}</span><span>{areaLabel(parcel.branch)} · {parcel.deliveryType === 'Door2Branch' ? 'pick up at branch' : 'home delivery'}</span></div></address>}
         <em className="sale-qr-hint">{parcel ? 'Read the address back to them. The admin books the courier after packing, so a mistake can still be fixed.' : <>Stock goes down now and is recorded under your name as a PR giveaway.</>}</em>
         <div>
-          <button className="pos-secondary-button" onClick={() => setConfirming(false)}>Review ticket</button>
-          <button className="pos-primary-button" onClick={() => { setConfirming(false); complete.mutate() }}>{parcel ? <Truck /> : <Gift />}{parcel ? 'Create parcel' : 'Record giveaway'}</button>
+          <button className="admin-secondary" disabled={complete.isPending} onClick={() => setConfirming(null)}>Review ticket</button>
+          <button className="admin-primary" disabled={complete.isPending} onClick={() => complete.mutate(confirming)}>{parcel ? <Truck /> : <Gift />}{parcel ? 'Create parcel' : 'Record giveaway'}</button>
         </div>
-      </section> : <section className={`sale-confirm ${usesQr ? 'with-qr' : ''}`}>
-        <button className="sale-confirm-close" onClick={() => setConfirming(false)}><X /></button>
-        <p>{isSplit ? 'SPLIT PAYMENT' : paymentMethod === 'qr' ? 'QR PAYMENT' : 'CONFIRM TRANSACTION'}</p>
-        <h2>{isSplit ? `SCAN ${money.format(splitQr)}` : paymentMethod === 'qr' ? 'SCAN TO PAY' : 'COMPLETE SALE?'}</h2>
-        {usesQr && <div className="sale-qr">
-          {paymentQr.isPending ? <div className="sale-qr-state">Loading payment QR…</div>
-            : paymentQr.data ? <>
-              <img src={paymentQr.data.qrImageUrl} alt={`Payment QR${paymentQr.data.providerName ? ` for ${paymentQr.data.providerName}` : ''}`} />
-              {(paymentQr.data.providerName || paymentQr.data.accountName) && <small>{[paymentQr.data.providerName, paymentQr.data.accountName].filter(Boolean).join(' · ')}</small>}
-            </>
-            : <div className="sale-qr-state"><ImageOff /><span>No payment QR is set up. Ask an admin to upload one under Payment QR, or use the counter QR.</span><button type="button" onClick={() => paymentQr.refetch()}>Try again</button></div>}
-        </div>}
-        <span>{lines.reduce((count, line) => count + line.qty, 0)} items · {paymentMethod.toUpperCase()}{discountWithheld ? ' · member discount removed' : ''}{manual?.kind === 'discount' ? ` · ${manual.mode === 'percent' ? `${manual.value}%` : money.format(manual.value)} off` : ''}</span>
-        <strong>{money.format(estimatedTotal)}</strong>
-        {isSplit && <dl className="sale-split"><dt>Collect by QR</dt><dd>{money.format(splitQr)}</dd><dt>Collect in cash</dt><dd>{money.format(splitCash)}</dd></dl>}
-        {usesQr && <em className="sale-qr-hint">{isSplit ? 'Confirm only after the QR payment shows as successful and the cash is in hand.' : 'Confirm only after the customer shows the successful payment.'}</em>}
-        <div>
-          <button className="pos-secondary-button" onClick={() => setConfirming(false)}>Review ticket</button>
-          <button className="pos-primary-button" onClick={() => { setConfirming(false); complete.mutate() }}><Check />{isSplit ? 'Both received' : paymentMethod === 'qr' ? 'Payment received' : 'Confirm sale'}</button>
-        </div>
+      </section> : <section className="sale-confirm">
+        <button className="sale-confirm-close" aria-label="Close" disabled={complete.isPending} onClick={() => setConfirming(null)}><X /></button>
+        <p>{offlineSale ? 'OFFLINE SALE' : 'CONFIRM SALE'}</p>
+        <h2>Collect {money.format(estimatedTotal)} in cash</h2>
+        <ul className="confirm-items">{lines.map(line => <li key={line.variant.id}><span>{line.qty} × {line.product.name} · {line.variant.size} / {line.variant.color}</span><b>{money.format(Number(line.variant.price) * line.qty)}</b></li>)}</ul>
+        <span>{itemCount} {itemCount === 1 ? 'item' : 'items'}{customer ? ` · ${customer.fullName}` : ''}{discountAmount > 0 ? ` · member ${discountPercent}% off` : ''}{discountWithheld ? ' · member discount removed' : ''}{manual?.kind === 'discount' ? ` · ${manual.mode === 'percent' ? `${manual.value}%` : money.format(manual.value)} off` : ''}</span>
+        {offlineSale && <small className="offline-hint"><WifiOff />Saved on this device now, and sent when the internet is back.</small>}
+        <footer>
+          <button className="admin-secondary" disabled={complete.isPending} onClick={() => setConfirming(null)}>Review ticket</button>
+          <button autoFocus className="admin-primary" disabled={complete.isPending} onClick={() => complete.mutate(confirming)}><Check />{complete.isPending ? 'Saving…' : offlineSale ? 'Cash received, save' : 'Confirm sale'}</button>
+        </footer>
       </section>}
     </div>}
     {discountOpen && <DiscountDialog current={manual} customer={customer} afterMember={subtotal - discountAmount} onClose={() => setDiscountOpen(false)} onApply={next => { setManual(next); setDiscountOpen(false); if (next.kind === 'pr') setSplitQrInput('') }} />}
@@ -405,8 +504,8 @@ function DiscountDialog({ current, customer, afterMember, onClose, onApply }: { 
         <div className="discount-chips">{reasons.map(option => <button type="button" key={option} aria-pressed={reason === option} onClick={() => setReason(option)}>{option}</button>)}</div>
         <small className="discount-note">Saved with the sale under your name.</small>
         <div>
-          <button type="button" className="pos-secondary-button" onClick={onClose}>Cancel</button>
-          <button className="pos-primary-button" disabled={Boolean(problem)} title={problem}>{kind === 'pr' ? <Gift /> : <Check />}{problem || (kind === 'pr' ? courier ? 'Add to ticket' : 'Mark as PR' : 'Apply discount')}</button>
+          <button type="button" className="admin-secondary" onClick={onClose}>Cancel</button>
+          <button className="admin-primary" disabled={Boolean(problem)} title={problem}>{kind === 'pr' ? <Gift /> : <Check />}{problem || (kind === 'pr' ? courier ? 'Add to ticket' : 'Mark as PR' : 'Apply discount')}</button>
         </div>
       </form>
     </section>

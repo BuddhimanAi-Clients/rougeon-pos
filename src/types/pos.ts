@@ -142,6 +142,29 @@ export type QueuePreviewItem = SaleItemInput & {
   price: string
 }
 
+export type PosCustomer = {
+  id: string
+  fullName: string
+  normalizedPhone: string
+  normalizedEmail: string
+  eligibleNetSpend?: string
+  tierName?: string | null
+  discountPercent?: string
+  /** Registered on this device and not on the server yet. */
+  pending?: boolean
+}
+
+export type CustomerInput = { fullName: string; phone: string; email: string; dobCalendar: 'AD' | 'BS'; dob: { year: number; month: number; day: number } }
+
+/** A customer registered offline. Kept a while after it is sent, so its sales and an open ticket can find the real id. */
+export type QueuedCustomer = {
+  localId: string
+  createdAt: string
+  input: CustomerInput
+  serverId?: string
+  lastError?: { code: string; message: string }
+}
+
 export type QueuedSale = {
   clientSaleId: string
   occurredAt: string
@@ -149,6 +172,17 @@ export type QueuedSale = {
   paymentMethod: PaymentMethod
   previewItems: QueuePreviewItem[]
   previewTotal: string
+  split?: { cashAmount: string; qrAmount: string }
+  customer?: { id: string; name: string }
+  discountWaiverReason?: string
+  /** Who made the sale. The server files a synced sale under whoever sends it, so only this person's sign-in may. */
+  staffId?: string
+  staffName?: string
+  /**
+   * Set when a live attempt got no answer, so the server may already have this sale: the time of the newest
+   * sale it had before that attempt (null when there was none). Checked before sending.
+   */
+  maybeSavedAfter?: string | null
   lastError?: { code: string; message: string }
 }
 

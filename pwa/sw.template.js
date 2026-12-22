@@ -3,8 +3,9 @@
  * - The app itself (HTML, scripts, styles, icons) is saved when installed, so it opens with no connection.
  * - API reads (GET) go to the network first and are saved; with no connection the saved copy is served,
  *   marked with X-Rogueon-Saved-At so the app can say it is read-only and how old the copy is.
- * - Writes (POST, PATCH, PUT, DELETE) are never saved or replayed: offline the app is read-only.
- * - Photos are saved as they are seen, up to a limit.
+ * - Writes (POST, PATCH, PUT, DELETE) are never saved or replayed here. The app keeps its own queue of offline sales.
+ * - Photos are saved as they are loaded, up to a limit. The app loads every product photo once, ahead of time.
+ * - The payment QR has its own cache, so product photos can never push it out.
  * - Signing in or out wipes the saved API data, so the next person on a shared device sees none of it.
  */
 // Saved files are matched with ignoreVary: a <script crossorigin> or CSS mask sends an Origin header that
@@ -19,7 +20,10 @@ const SHELL = `rogueon-${APP}-shell-${VERSION}`
 const API = `rogueon-${APP}-api`
 const IMAGES = `rogueon-${APP}-images`
 const MAX_API_ENTRIES = 500
-const MAX_IMAGE_ENTRIES = 300
+const QR = `rogueon-${APP}-payment-qr`
+const MAX_IMAGE_ENTRIES = 400
+const MAX_QR_ENTRIES = 3
+const QR_PATH = /\/payment-qr\//
 const NETWORK_TIMEOUT_MS = 6000
 // Auth answers are never saved, except who is signed in (so the app can open offline).
 const AUTH_PATH = /\/api\/v\d+\/auth\//
@@ -54,7 +58,8 @@ self.addEventListener('fetch', (event) => {
   const isApi = url.origin === API_ORIGIN && url.pathname.startsWith('/api/')
 
   if (request.method !== 'GET') {
-    if (isApi && SIGN_IN_OR_OUT.test(url.pathname)) event.waitUntil(caches.delete(API))
+    // Only a sign-in or sign-out that worked: a failed one must not lock staff out of the offline app.
+    if (isApi && SIGN_IN_OR_OUT.test(url.pathname)) event.respondWith(fetch(request).then(async (response) => { if (response.ok) await caches.delete(API); return response }))
     return
   }
   if (request.headers.has('range') || request.cache === 'no-store') return
@@ -115,6 +120,9 @@ async function apiRead(event, request, isSession) {
       await put(API, request, new Response(body, { status: response.status, statusText: response.statusText, headers }), MAX_API_ENTRIES)
     } else if (isSession && response.status === 401) {
       await caches.delete(API)
+    } else if (isSession && response.status >= 500) {
+      // The server is down, not the person signed out.
+      throw new Error('server unavailable')
     }
     return response
   })
@@ -133,11 +141,13 @@ async function apiRead(event, request, isSession) {
 }
 
 async function image(request) {
-  const saved = await caches.match(request, { cacheName: IMAGES, ignoreVary: true })
+  const isQr = QR_PATH.test(new URL(request.url).pathname)
+  const cacheName = isQr ? QR : IMAGES
+  const saved = await caches.match(request, { cacheName, ignoreVary: true })
   if (saved) return saved
   try {
     const response = await fetch(request)
-    if (response.ok || response.type === 'opaque') await put(IMAGES, request, response.clone(), MAX_IMAGE_ENTRIES)
+    if (response.ok || response.type === 'opaque') await put(cacheName, request, response.clone(), isQr ? MAX_QR_ENTRIES : MAX_IMAGE_ENTRIES)
     return response
   } catch {
     return new Response('', { status: 504 })
@@ -149,8 +159,8 @@ async function put(cacheName, request, response, limit) {
     const cache = await caches.open(cacheName)
     await cache.put(request, response)
     if (limit) {
-      const keys = await cache.keys()
-      // Oldest first: drop what is over the limit.
+      // Oldest first: drop what is over the limit, but never who is signed in (the app could not open offline).
+      const keys = (await cache.keys()).filter((key) => !SESSION_PATH.test(new URL(key.url).pathname))
       await Promise.all(keys.slice(0, Math.max(0, keys.length - limit)).map((key) => cache.delete(key)))
     }
   } catch {
