@@ -6,6 +6,8 @@ export type CatalogVariant = {
   size: string
   color: string
   price: string
+  /** This colour and size's own offer. Missing on an older API and in a catalogue saved before; use the product's then. */
+  sale?: { name: string; percent: number; stackWithMembership: boolean } | null
   /** The normal price while the item is on sale. */
   originalPrice?: string | null
   available: boolean
@@ -24,7 +26,7 @@ export type CatalogProduct = {
   variants: CatalogVariant[]
   minPrice: string | null
   /** Missing on an older API; null when the product is not on sale in the store. */
-  sale?: { name: string; percent: number; stackWithMembership: boolean } | null
+  sale?: { name: string; percent: number; stackWithMembership: boolean; isUpTo?: boolean } | null
   available: boolean
 }
 

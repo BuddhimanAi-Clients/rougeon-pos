@@ -25,6 +25,9 @@ type Line = { product: CatalogProduct; variant: CatalogVariant; qty: number }
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100
 
+/** Colours and sizes of one product can have different offers. */
+const saleOf = ({ product, variant }: Pick<Line, 'product' | 'variant'>) => variant.sale === undefined ? product.sale : variant.sale
+
 /** The same rule the server uses: on a sale that does not combine with membership, the member pays the lower of the two prices. */
 function memberDiscount(lines: Line[], percent: number) {
   if (!(percent > 0)) return 0
@@ -34,7 +37,7 @@ function memberDiscount(lines: Line[], percent: number) {
     // Products an administrator excluded from membership discounts stay at full price.
     if (product.membershipDiscountEligible === false) continue
     const lineTotal = Number(variant.price) * qty
-    if (!variant.originalPrice || product.sale?.stackWithMembership) { base += lineTotal; continue }
+    if (!variant.originalPrice || saleOf({ product, variant })?.stackWithMembership) { base += lineTotal; continue }
     const original = Number(variant.originalPrice) * qty
     beyondSale += Math.max(0, round(original * percent / 100) - (original - lineTotal))
   }
@@ -381,7 +384,7 @@ export function NewSalePage() {
           const stock = product.variants.reduce((sum, variant) => sum + (variant.stockQty ?? 0), 0)
           const prices = product.variants.map(variant => Number(variant.price))
           return <article className={`product-pick ${stock <= 0 ? 'is-out' : ''}`} key={product.id}>
-            <div className="product-pick__thumb">{product.images[0] ? <Img size="small" src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock <= 0 ? 'Sold out' : `${stock} in stock`}</em>{product.sale && <b className="pos-sale-tag">−{product.sale.percent}%</b>}</div>
+            <div className="product-pick__thumb">{product.images[0] ? <Img size="small" src={product.images[0]} alt="" loading="lazy" /> : <span>{product.name.slice(0, 1)}</span>}<em className={stock <= 0 ? 'out' : stock <= 5 ? 'low' : ''}>{stock <= 0 ? 'Sold out' : `${stock} in stock`}</em>{product.sale && <b className="pos-sale-tag">{product.sale.isUpTo ? 'Up to ' : '−'}{product.sale.percent}%</b>}</div>
             <div className="product-pick__body">
               <h3>{product.name}</h3>
               <strong className={product.sale ? 'on-sale' : ''}>{prices.length && Math.min(...prices) !== Math.max(...prices) ? `${money.format(Math.min(...prices))}–${money.format(Math.max(...prices))}` : money.format(prices[0] ?? 0)}{product.variants[0]?.originalPrice && Math.min(...prices) === Math.max(...prices) && <s>{money.format(Number(product.variants[0].originalPrice))}</s>}</strong>
@@ -422,7 +425,7 @@ export function NewSalePage() {
           {canSkip && !isPr && <button type="button" className="customer-skip" onClick={() => skipCustomer(true)}><UserRoundX /><span><strong>Customer in a hurry?</strong>Continue without details</span></button>}</>}
       </div>
       <div className="ticket-lines">{lines.length ? lines.map(line => <article key={line.variant.id}>
-        <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}{line.product.sale && line.variant.originalPrice && <em className="sale-line-tag">{line.product.sale.name} −{line.product.sale.percent}%</em>}</div>
+        <div><p>{line.variant.sku}</p><h3>{line.product.name}</h3><span>{line.variant.size} / {line.variant.color}</span>{line.product.membershipDiscountEligible === false && <em className="no-discount-tag">No member discount</em>}{line.variant.originalPrice && saleOf(line) && <em className="sale-line-tag">{saleOf(line)!.name} −{saleOf(line)!.percent}%</em>}</div>
         <strong>{money.format(Number(line.variant.price) * line.qty)}{line.variant.originalPrice && <s>{money.format(Number(line.variant.originalPrice) * line.qty)}</s>}</strong>
         <div className="ticket-quantity"><button type="button" aria-label="One less" onClick={() => quantity(line.variant.id, line.qty - 1)}><Minus /></button><span>{line.qty}</span><button type="button" aria-label="One more" disabled={line.qty >= (line.variant.stockQty ?? line.qty + 1)} onClick={() => quantity(line.variant.id, line.qty + 1)}><Plus /></button></div>
         <button type="button" className="ticket-remove" aria-label={`Remove ${line.product.name}`} onClick={() => quantity(line.variant.id, 0)}><Trash2 /></button>
