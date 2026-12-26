@@ -5,6 +5,7 @@ import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { apiRequest } from '../lib/api'
 import { areaLabel } from '../lib/delivery'
 import type { Receipt } from '../types/pos'
+import { clockTime } from '../lib/time'
 
 type PaperWidth = '80' | '58'
 const PAPER_KEY = 'rogueon-pos-receipt-paper'
@@ -91,7 +92,7 @@ export function ReceiptPage() {
 
         <dl className="thermal-meta">
           <div><dt>Receipt</dt><dd>{data.saleNumber}</dd></div>
-          <div><dt>Date</dt><dd>{date.toLocaleDateString('en-GB')} {date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' })}</dd></div>
+          <div><dt>Date</dt><dd>{date.toLocaleDateString('en-GB')} {clockTime(date)}</dd></div>
           <div><dt>Cashier</dt><dd>{data.cashierName}</dd></div>
           {data.customer && <div><dt>Customer</dt><dd>{data.customer.name}{data.customer.phone ? ` (${data.customer.phone})` : ''}</dd></div>}
         </dl>

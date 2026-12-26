@@ -7,6 +7,7 @@ import { PrParcel } from '../components/PrParcel'
 import { apiRequest } from '../lib/api'
 import { authClient } from '../lib/auth-client'
 import type { Sale } from '../types/pos'
+import { dateTime } from '../lib/time'
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
 export function SaleDetailPage() {
@@ -19,9 +20,9 @@ export function SaleDetailPage() {
   const sale = query.data
   const manual = Number(sale.manualDiscountAmount ?? 0)
   return <main className="admin-page"><Link className="admin-back" to="/history"><ArrowLeft />History</Link>
-    <header className="admin-page-head sale-number-head"><div><p>{new Date(sale.createdAt).toLocaleString()}</p><h1>{sale.saleNumber}</h1><span>{sale.clientSaleId ? 'Made offline, sent later' : 'Live counter sale'} · {sale.cashierName}</span></div><Link className="admin-primary" to={`/receipt/${sale.id}`}><ReceiptText />Open receipt</Link></header>
+    <header className="admin-page-head sale-number-head"><div><p>{dateTime(sale.createdAt)}</p><h1>{sale.saleNumber}</h1><span>{sale.clientSaleId ? 'Made offline, sent later' : 'Live counter sale'} · {sale.cashierName}</span></div><Link className="admin-primary" to={`/receipt/${sale.id}`}><ReceiptText />Open receipt</Link></header>
     {sale.needsReview && <div className="review-banner"><AlertTriangle /><div><strong>This sale needs an admin to check it.</strong><span>Stock went below zero, or a split payment did not add up.</span></div></div>}
-    {sale.recordedAt && <div className="review-banner past-banner"><CalendarClock /><div><strong>Added later by {sale.recordedByName ?? 'an admin'}.</strong><span>Entered on {new Date(sale.recordedAt).toLocaleString()} for the date above.</span></div></div>}
+    {sale.recordedAt && <div className="review-banner past-banner"><CalendarClock /><div><strong>Added later by {sale.recordedByName ?? 'an admin'}.</strong><span>Entered on {dateTime(sale.recordedAt)} for the date above.</span></div></div>}
     {sale.delivery && <PrParcel delivery={sale.delivery} />}
     <div className="admin-two-column pos-detail-grid">
       <section className="admin-panel"><header><h2>Receipt items</h2><ReceiptText /></header>

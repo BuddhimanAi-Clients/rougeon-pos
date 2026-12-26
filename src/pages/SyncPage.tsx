@@ -9,6 +9,7 @@ import { deleteQueuedCustomer, deleteQueuedSale, updateQueuedSale } from '../lib
 import { usePwa } from '../lib/pwa'
 import { belongsTo, describeSync, QUEUE_KEY, syncQueue, useSaleQueue } from '../lib/sale-queue'
 import type { QueuedSale } from '../types/pos'
+import { dateTime } from '../lib/time'
 
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
 const units = (sale: QueuedSale) => sale.items.reduce((total, item) => total + item.qty, 0)
@@ -45,7 +46,7 @@ export function SyncPage() {
     <section className="admin-panel"><header><div><p>OFFLINE QUEUE</p><h2>Sales on this device</h2></div><strong>{queue.length}</strong></header>
       {queue.length ? <div className="queue-list">{queue.map((sale) => <article key={sale.clientSaleId}>
         {sale.lastError ? <AlertTriangle className="failed" /> : <CloudOff />}
-        <div><strong>{sale.previewItems.map((item) => `${item.productName} ${item.size}${item.qty > 1 ? ` ×${item.qty}` : ''}`).join(', ')}</strong><small>{sale.customer ? `${sale.customer.name} · ` : ''}{new Date(sale.occurredAt).toLocaleString()} · {units(sale)} {units(sale) === 1 ? 'unit' : 'units'} · {sale.paymentMethod.toUpperCase()}</small>
+        <div><strong>{sale.previewItems.map((item) => `${item.productName} ${item.size}${item.qty > 1 ? ` ×${item.qty}` : ''}`).join(', ')}</strong><small>{sale.customer ? `${sale.customer.name} · ` : ''}{dateTime(sale.occurredAt)} · {units(sale)} {units(sale) === 1 ? 'unit' : 'units'} · {sale.paymentMethod.toUpperCase()}</small>
           {sale.lastError && <em>Not accepted: {sale.lastError.message}</em>}
           {!belongsTo(sale, staffId) && <em>Made by {sale.staffName ?? 'another account'}. It sends when they sign in here.</em>}</div>
         <b>{money.format(Number(sale.previewTotal))}</b>

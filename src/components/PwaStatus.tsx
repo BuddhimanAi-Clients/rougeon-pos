@@ -2,6 +2,7 @@ import { useEffect } from 'react'
 import { RefreshCw, WifiOff } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import { applyUpdate, notePageChange, usePwa } from '../lib/pwa'
+import { dateTime } from '../lib/time'
 
 function age(iso: string) {
   const minutes = Math.round((Date.now() - new Date(iso).getTime()) / 60_000)
@@ -9,7 +10,7 @@ function age(iso: string) {
   if (minutes < 60) return `${minutes} min ago`
   const hours = Math.round(minutes / 60)
   if (hours < 24) return `${hours} h ago`
-  return new Date(iso).toLocaleString()
+  return dateTime(iso)
 }
 
 /** Offline (read-only) banner and the "new version" prompt of the installed app. */

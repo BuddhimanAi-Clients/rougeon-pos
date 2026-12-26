@@ -6,6 +6,7 @@ import { apiRequest } from '../lib/api'
 import { authClient } from '../lib/auth-client'
 import { LIVE } from '../lib/live'
 import type { SaleListItem } from '../types/pos'
+import { dateTime } from '../lib/time'
 
 type SalesResponse = { data: SaleListItem[]; pagination: { page: number; limit: number; total: number; totalPages: number } }
 const money = new Intl.NumberFormat('en-NP', { style: 'currency', currency: 'NPR', maximumFractionDigits: 0 })
@@ -22,7 +23,7 @@ export function HistoryPage() {
     {sales.isPending ? <div className="admin-loading">Loading transactions…</div> : sales.data?.data.length ? <>
       <div className="admin-data-table pos-history-table"><div className="admin-table-head"><span>Sale</span><span>Payment</span><span>Total</span><span>Review</span><span /></div>
         {sales.data.data.map((sale) => <Link to={`/history/${sale.id}`} key={sale.id}>
-          <div><strong>{sale.saleNumber}</strong><small>{new Date(sale.createdAt).toLocaleString()}</small>{sale.manualDiscountKind !== 'pr' && sale.customerProfileId !== undefined && <small className={sale.customerProfile ? '' : 'pos-kind unknown'}>{sale.customerProfile?.fullName ?? (sale.walkInName ? `${sale.walkInName} · no details` : 'Unknown customer')}{unknown && isAdmin && sale.cashierName ? ` · sold by ${sale.cashierName}` : ''}{sale.recordedAt ? ' · added later' : ''}</small>}{sale.manualDiscountKind === 'pr' && <small className="pos-kind pr">PR · {sale.prRecipient}{sale.delivery ? ` · ${parcelStatus[sale.delivery.status]}` : ''}</small>}</div>
+          <div><strong>{sale.saleNumber}</strong><small>{dateTime(sale.createdAt)}</small>{sale.manualDiscountKind !== 'pr' && sale.customerProfileId !== undefined && <small className={sale.customerProfile ? '' : 'pos-kind unknown'}>{sale.customerProfile?.fullName ?? (sale.walkInName ? `${sale.walkInName} · no details` : 'Unknown customer')}{unknown && isAdmin && sale.cashierName ? ` · sold by ${sale.cashierName}` : ''}{sale.recordedAt ? ' · added later' : ''}</small>}{sale.manualDiscountKind === 'pr' && <small className="pos-kind pr">PR · {sale.prRecipient}{sale.delivery ? ` · ${parcelStatus[sale.delivery.status]}` : ''}</small>}</div>
           {sale.manualDiscountKind === 'pr' ? <em className="admin-status pr">PR gift</em> : sale.paymentMethod === 'split' ? <div className="split-cell"><em className="admin-status warning">split</em>{sale.qrAmount && <small>QR {money.format(Number(sale.qrAmount ?? 0))} + cash {money.format(Number(sale.cashAmount ?? 0))}</small>}</div> : <em className="admin-status neutral">{sale.paymentMethod}</em>}
           <strong>{money.format(Number(sale.total))}</strong>
           {sale.needsReview ? <em className="admin-status warning">review</em> : <em className="admin-status active">clear</em>}<ArrowRight />
